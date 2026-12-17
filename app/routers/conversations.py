@@ -8,34 +8,40 @@ Conversation management endpoints:
   GET    /api/v1/conversations/{id}/documents      → list ingested documents
   DELETE /api/v1/conversations/{id}                → delete conversation and related vector data
 """
-import asyncio
 import asyncpg
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 
 from app.core.dependencies import get_current_user, get_pool
 from app.db import (
-    get_history, create_conversation, get_conversations_by_user, delete_conversation,
-    get_conversation_documents, verify_conversation_ownership,
-    delete_conversation_qdrant_chunks,
+    create_conversation,
+    get_conversation_documents,
+    get_conversations_by_user,
+    get_history,
+    prune_empty_conversations,
+    verify_conversation_ownership,
 )
 from app.schemas import (
-    ConversationCreateRequest, ConversationResponse,
-    ConversationListItem, ConversationListResponse,
+    ConversationCreateRequest,
+    ConversationListItem,
+    ConversationListResponse,
+    ConversationResponse,
     MessageResponse,
 )
-from app.services.storage import delete_conversation_s3_images
+from app.services.conversations import delete_conversation_with_assets
 
 router = APIRouter(prefix="/api/v1/conversations", tags=["Conversations"])
 
 
-
 @router.get("", response_model=ConversationListResponse)
 async def list_conversations(
+    background_tasks: BackgroundTasks,
     pool: asyncpg.Pool = Depends(get_pool),
     current_user: dict = Depends(get_current_user),
 ):
     """Return all conversations belonging to the authenticated user."""
     rows = await get_conversations_by_user(pool, current_user["id"])
+    # Prune stale empty conversations asynchronously so GET remains read-only
+    background_tasks.add_task(prune_empty_conversations, pool, current_user["id"])
     items = [
         ConversationListItem(
             conversation_id=str(r["id"]),
@@ -115,9 +121,5 @@ async def delete_conv(
     if not owns:
         raise HTTPException(status_code=404, detail="Conversation not found.")
 
-    # Purge Qdrant vector chunks and S3 images first — so they're never left orphaned if Postgres succeeds.
-    # Errors inside are caught/logged and won't block the user.
-    await delete_conversation_qdrant_chunks(conversation_id)
-    await asyncio.to_thread(delete_conversation_s3_images, conversation_id)
-    await delete_conversation(pool, conversation_id, current_user["id"])
+    await delete_conversation_with_assets(pool, conversation_id, current_user["id"])
 

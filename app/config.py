@@ -2,15 +2,19 @@
 app/config.py
 
 Centralized application configuration loaded from environment variables and .env.
-Structured into logical domains: Server, Database, AI Providers, Auth, Email & Observability.
+Structured into logical domains: Server, Database, AI Providers, RAG, Auth, Email & Observability.
 """
 from functools import lru_cache
+
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-
-# Global Model Identifiers
+# Global Model Identifiers (kept as module-level defaults for backwards compatibility;
+# prefer reading Settings.default_model / Settings.fast_model via get_settings()).
 DEFAULT_MODEL: str = "gpt-5.4-mini-2026-03-17"  # Primary multi-agent reasoning model
 FAST_MODEL: str = "gpt-5.4-nano"                # Lightweight evaluator / quality gate model
+EMBEDDING_MODEL: str = "text-embedding-3-small"
+SPARSE_MODEL: str = "Qdrant/bm25"
 
 
 class Settings(BaseSettings):
@@ -19,13 +23,20 @@ class Settings(BaseSettings):
     api_port: int = 8000
     api_reload: bool = False
     app_base_url: str = "https://praxisapp.online"
-    max_context_chars: int = 120000
+    cors_origins: str = "*"
+    max_context_chars: int = Field(default=120_000, ge=1_000)
+
+    # ── Rate Limits (slowapi format, e.g. "7/minute") ────────────────────────
+    rate_limit_chat: str = "7/minute"
+    rate_limit_login: str = "10/minute"
+    rate_limit_register: str = "5/minute"
+    rate_limit_forgot_password: str = "5/minute"
 
     # ── Security & Authentication (JWT) ───────────────────────────────────────
     secret_key: str
     algorithm: str = "HS256"
-    access_token_expire_minutes: int = 30
-    refresh_token_expire_days: int = 7
+    access_token_expire_minutes: int = Field(default=30, ge=1)
+    refresh_token_expire_days: int = Field(default=7, ge=1)
 
     # ── PostgreSQL Database (AWS RDS) ─────────────────────────────────────────
     postgres_user: str
@@ -41,8 +52,21 @@ class Settings(BaseSettings):
 
     # ── AI & Agent Providers ──────────────────────────────────────────────────
     openai_api_key: str
+    default_model: str = DEFAULT_MODEL
+    fast_model: str = FAST_MODEL
+    embedding_model: str = EMBEDDING_MODEL
+    sparse_model: str = SPARSE_MODEL
     llama_cloud_api_key: str = ""
     mem0_collection_name: str = "praxis_memories"
+
+    # ── RAG, Ingestion & Agent Limits ─────────────────────────────────────────
+    rag_top_k: int = Field(default=10, ge=1, le=50)
+    rag_chunk_size: int = Field(default=800, ge=100)
+    rag_chunk_overlap: int = Field(default=100, ge=0)
+    max_upload_bytes: int = Field(default=20 * 1024 * 1024, ge=1024)
+    max_download_bytes: int = Field(default=50 * 1024 * 1024, ge=1024)
+    max_images_per_message: int = Field(default=5, ge=1, le=10)
+    max_research_iterations: int = Field(default=3, ge=1, le=10)
 
     # ── Web Search Providers (LangGraph Web Search Subgraph) ──────────────────
     firecrawl_api_key: str = ""
@@ -65,12 +89,17 @@ class Settings(BaseSettings):
     langchain_api_key: str = ""
     langchain_project: str = "praxis-ai"
 
-
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    @property
+    def cors_origins_list(self) -> list[str]:
+        """Parse comma-separated CORS_ORIGINS into a normalized list."""
+        origins = [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+        return origins or ["*"]
 
 
 @lru_cache

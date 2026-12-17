@@ -18,24 +18,22 @@ The subgraph:
 
 Exposed as a single unified `web_search_tool` to downstream teams and agents.
 """
+from collections.abc import Awaitable, Callable
 import logging
 import re
 from typing import TypedDict
 
-import httpx
 from langchain_core.messages import SystemMessage
 from langchain_core.tools import StructuredTool
-from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, StateGraph
 from langsmith import traceable
 from pydantic import BaseModel, Field
 
-from app.config import FAST_MODEL, get_settings
+from app.config import get_settings
+from app.core.http_client import get_http_client
+from app.core.llm import get_fast_llm
 
 logger = logging.getLogger(__name__)
-settings = get_settings()
-
-_llm_router = ChatOpenAI(model=FAST_MODEL, temperature=0)
 
 
 # ---------------------------------------------------------------------------
@@ -100,27 +98,28 @@ async def _search_firecrawl(query: str, api_key: str) -> list[SearchResultItem]:
         logger.debug("[WebSearch] langchain-firecrawl invocation failed or not loaded: %s. Using HTTP fallback.", exc)
 
     # HTTP Fallback (v1 /search)
-    async with httpx.AsyncClient(timeout=12) as client:
-        resp = await client.post(
-            "https://api.firecrawl.dev/v1/search",
-            headers={"Authorization": f"Bearer {api_key}"},
-            json={"query": query, "limit": 5, "scrapeOptions": {"formats": ["markdown"]}},
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        results_data = data.get("data", []) if isinstance(data, dict) else []
-        items = []
-        for d in results_data:
-            url = d.get("url", "")
-            title = d.get("title") or d.get("metadata", {}).get("title", "Source")
-            snippet = d.get("markdown") or d.get("description") or ""
-            items.append({
-                "title": str(title).strip(),
-                "url": str(url).strip(),
-                "snippet": str(snippet)[:800].strip(),
-                "provider": "firecrawl",
-            })
-        return items
+    client = get_http_client()
+    resp = await client.post(
+        "https://api.firecrawl.dev/v1/search",
+        headers={"Authorization": f"Bearer {api_key}"},
+        json={"query": query, "limit": 5, "scrapeOptions": {"formats": ["markdown"]}},
+        timeout=12.0,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    results_data = data.get("data", []) if isinstance(data, dict) else []
+    items = []
+    for d in results_data:
+        url = d.get("url", "")
+        title = d.get("title") or d.get("metadata", {}).get("title", "Source")
+        snippet = d.get("markdown") or d.get("description") or ""
+        items.append({
+            "title": str(title).strip(),
+            "url": str(url).strip(),
+            "snippet": str(snippet)[:800].strip(),
+            "provider": "firecrawl",
+        })
+    return items
 
 
 async def _search_tavily(query: str, api_key: str) -> list[SearchResultItem]:
@@ -154,23 +153,24 @@ async def _search_tavily(query: str, api_key: str) -> list[SearchResultItem]:
         logger.debug("[WebSearch] langchain-tavily invocation failed or not loaded: %s. Using HTTP fallback.", exc)
 
     # HTTP Fallback
-    async with httpx.AsyncClient(timeout=10) as client:
-        resp = await client.post(
-            "https://api.tavily.com/search",
-            headers={"Content-Type": "application/json"},
-            json={"api_key": api_key, "query": query, "max_results": 5, "include_answer": True},
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        items = []
-        for r in data.get("results", [])[:5]:
-            items.append({
-                "title": r.get("title", "Tavily Source"),
-                "url": r.get("url", ""),
-                "snippet": r.get("content", "")[:800].strip(),
-                "provider": "tavily",
-            })
-        return items
+    client = get_http_client()
+    resp = await client.post(
+        "https://api.tavily.com/search",
+        headers={"Content-Type": "application/json"},
+        json={"api_key": api_key, "query": query, "max_results": 5, "include_answer": True},
+        timeout=10.0,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    items = []
+    for r in data.get("results", [])[:5]:
+        items.append({
+            "title": r.get("title", "Tavily Source"),
+            "url": r.get("url", ""),
+            "snippet": r.get("content", "")[:800].strip(),
+            "provider": "tavily",
+        })
+    return items
 
 
 async def _search_exa(query: str, api_key: str) -> list[SearchResultItem]:
@@ -206,23 +206,48 @@ async def _search_exa(query: str, api_key: str) -> list[SearchResultItem]:
         logger.debug("[WebSearch] langchain-exa invocation failed or not loaded: %s. Using HTTP fallback.", exc)
 
     # HTTP Fallback
-    async with httpx.AsyncClient(timeout=10) as client:
-        resp = await client.post(
-            "https://api.exa.ai/search",
-            headers={"x-api-key": api_key, "Content-Type": "application/json"},
-            json={"query": query, "numResults": 5, "contents": {"text": {"maxCharacters": 1500}}},
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        items = []
-        for r in data.get("results", [])[:5]:
-            items.append({
-                "title": r.get("title", "Exa Source"),
-                "url": r.get("url", ""),
-                "snippet": (r.get("text") or "")[:800].strip(),
-                "provider": "exa",
-            })
-        return items
+    client = get_http_client()
+    resp = await client.post(
+        "https://api.exa.ai/search",
+        headers={"x-api-key": api_key, "Content-Type": "application/json"},
+        json={"query": query, "numResults": 5, "contents": {"text": {"maxCharacters": 1500}}},
+        timeout=10.0,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    items = []
+    for r in data.get("results", [])[:5]:
+        items.append({
+            "title": r.get("title", "Exa Source"),
+            "url": r.get("url", ""),
+            "snippet": (r.get("text") or "")[:800].strip(),
+            "provider": "exa",
+        })
+    return items
+
+
+# ---------------------------------------------------------------------------
+# Provider Registry — adding a new search engine only requires registering here
+# ---------------------------------------------------------------------------
+
+ProviderHandler = Callable[[str, str], Awaitable[list[SearchResultItem]]]
+
+_PROVIDER_REGISTRY: dict[str, tuple[str, ProviderHandler]] = {
+    "firecrawl": ("firecrawl_api_key", _search_firecrawl),
+    "tavily": ("tavily_api_key", _search_tavily),
+    "exa": ("exa_api_key", _search_exa),
+}
+
+
+def _get_configured_providers() -> dict[str, str]:
+    """Return {provider_name: api_key} for all search providers with non-empty API keys."""
+    settings = get_settings()
+    configured: dict[str, str] = {}
+    for name, (setting_attr, _handler) in _PROVIDER_REGISTRY.items():
+        api_key = getattr(settings, setting_attr, "")
+        if api_key:
+            configured[name] = api_key
+    return configured
 
 
 # ---------------------------------------------------------------------------
@@ -246,13 +271,7 @@ Output ONLY one word: "firecrawl", "tavily", or "exa"."""
 @traceable(name="Web Search Router Node", run_type="chain")
 async def router_node(state: WebSearchState) -> dict:
     """Analyze query intent and select the appropriate search provider based on available keys."""
-    available_keys: dict[str, str] = {}
-    if settings.firecrawl_api_key:
-        available_keys["firecrawl"] = settings.firecrawl_api_key
-    if settings.tavily_api_key:
-        available_keys["tavily"] = settings.tavily_api_key
-    if settings.exa_api_key:
-        available_keys["exa"] = settings.exa_api_key
+    available_keys = _get_configured_providers()
 
     # If only one provider is configured, route directly to it
     if len(available_keys) == 1:
@@ -297,7 +316,7 @@ async def router_node(state: WebSearchState) -> dict:
                 available_providers=", ".join(available_keys.keys()),
                 query=state["query"],
             )
-            response = await _llm_router.ainvoke([SystemMessage(content=prompt)])
+            response = await get_fast_llm(temperature=0.0).ainvoke([SystemMessage(content=prompt)])
             decision = (response.content if isinstance(response.content, str) else "").strip().lower()
             chosen = decision if decision in available_keys else next(iter(available_keys))
         except Exception as exc:
@@ -318,25 +337,23 @@ async def router_node(state: WebSearchState) -> dict:
 @traceable(name="Web Search Execution Node", run_type="chain")
 async def search_node(state: WebSearchState) -> dict:
     """Execute search against active provider with automatic fallback to alternates on failure."""
+    configured = _get_configured_providers()
     active = state.get("active_provider", "none")
     fallbacks = list(state.get("fallback_providers", []))
     providers_to_try = [active] + fallbacks if active != "none" else []
-
-    provider_funcs = {
-        "firecrawl": lambda q: _search_firecrawl(q, settings.firecrawl_api_key),
-        "tavily": lambda q: _search_tavily(q, settings.tavily_api_key),
-        "exa": lambda q: _search_exa(q, settings.exa_api_key),
-    }
 
     all_results: list[SearchResultItem] = []
     used_provider = "none"
 
     for provider in providers_to_try:
-        if provider not in provider_funcs:
+        entry = _PROVIDER_REGISTRY.get(provider)
+        api_key = configured.get(provider)
+        if not entry or not api_key:
             continue
+        _setting_attr, handler = entry
         try:
             logger.info("[WebSearch] Invoking provider '%s' for query: '%s'", provider, state["query"])
-            items = await provider_funcs[provider](state["query"])
+            items = await handler(state["query"], api_key)
             if items:
                 all_results = items
                 used_provider = provider
@@ -356,8 +373,7 @@ async def synthesize_node(state: WebSearchState) -> dict:
     provider = state.get("active_provider", "unknown")
 
     if not raw_results:
-        configured = [p for p in ("FIRECRAWL_API_KEY", "TAVILY_API_KEY", "EXA_API_KEY") if getattr(settings, p.lower(), None)]
-        if not configured:
+        if not _get_configured_providers():
             msg = (
                 "Web search is currently unconfigured. Please provide FIRECRAWL_API_KEY, "
                 "TAVILY_API_KEY, or EXA_API_KEY in the environment."

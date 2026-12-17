@@ -11,11 +11,14 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from app.core.dependencies import get_current_user, get_pool
-from app.middleware.rate_limit import limiter
 from app.db import (
-    get_history, save_message, get_conversation_has_documents,
-    verify_conversation_ownership, get_memory_enabled, get_user_by_id,
+    get_conversation_has_documents,
+    get_history,
+    get_user_by_id,
+    save_message,
+    verify_conversation_ownership,
 )
+from app.middleware.rate_limit import limiter
 from app.schemas import ChatRequest
 from app.services.chat_stream import stream_chat_response
 
@@ -53,12 +56,16 @@ async def chat_stream(
     if not owns:
         raise HTTPException(status_code=404, detail="Conversation not found.")
 
-    # Concurrently execute 4 database lookups in parallel instead of sequentially
-    history, has_documents, mem_enabled, user_profile = await asyncio.gather(
+    # Concurrently execute 3 database lookups in parallel (user_profile already includes memory_enabled)
+    history, has_documents, user_profile = await asyncio.gather(
         get_history(pool, body.conversation_id, limit=30),
         get_conversation_has_documents(pool, body.conversation_id),
-        get_memory_enabled(pool, current_user["id"]),
         get_user_by_id(pool, current_user["id"]),
+    )
+    mem_enabled = (
+        user_profile["memory_enabled"]
+        if user_profile and user_profile.get("memory_enabled") is not None
+        else True
     )
 
     saved_user_msg = body.message.strip() if body.message.strip() else "Describe and analyze the attached image(s)."
@@ -66,7 +73,9 @@ async def chat_stream(
     msg_metadata = {}
     if body.images:
         msg_metadata["image_count"] = len(body.images)
-    await save_message(pool, body.conversation_id, "user", saved_user_msg, metadata=msg_metadata or None)
+    user_message_id = await save_message(
+        pool, body.conversation_id, "user", saved_user_msg, metadata=msg_metadata or None
+    )
     user_tz = request.headers.get("x-user-timezone")
 
     event_generator = stream_chat_response(
@@ -81,6 +90,7 @@ async def chat_stream(
         user_tz=user_tz,
         memory_enabled=mem_enabled,
         user_profile=user_profile,
+        user_message_id=user_message_id,
     )
 
     return StreamingResponse(

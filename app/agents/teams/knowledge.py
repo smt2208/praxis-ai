@@ -12,10 +12,6 @@ Built as a compiled LangGraph CRAG subgraph:
                    │                                                 │
                    ▼                                                 ▼
                  [END] ◄─────────────────────────────────────── [synthesize]
-
-Performance note:
-  RAG retrieval is a direct Python call to rag_tool.func() in a thread pool (Qdrant
-  via langchain-qdrant). Zero LLM agent overhead during retrieval.
 """
 import asyncio
 import logging
@@ -23,7 +19,6 @@ import re
 from typing import TypedDict
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, StateGraph
 from langsmith import traceable
 from pydantic import BaseModel
@@ -35,13 +30,12 @@ from app.agents.prompts.knowledge import (
     SYNTHESIZER_HUMAN,
     SYNTHESIZER_SYSTEM,
 )
+from app.agents.streaming import extract_text_chunks
 from app.agents.tools import build_hybrid_retriever, web_search_tool
-from app.config import DEFAULT_MODEL, FAST_MODEL
+from app.agents.tools.retriever import is_global_query
+from app.core.llm import get_chat_llm, get_fast_llm, get_structured_llm
 
 logger = logging.getLogger(__name__)
-
-_llm = ChatOpenAI(model=DEFAULT_MODEL, temperature=0)
-_fast_llm = ChatOpenAI(model=FAST_MODEL, temperature=0)
 
 
 # ---------------------------------------------------------------------------
@@ -53,9 +47,6 @@ class EvaluationResult(BaseModel):
     reason: str
 
 
-_evaluator_llm = _llm.with_structured_output(EvaluationResult)
-
-
 # ---------------------------------------------------------------------------
 # Subgraph State Definition
 # ---------------------------------------------------------------------------
@@ -65,17 +56,17 @@ class KnowledgeTeamState(TypedDict):
     user_id: str
     conversation_id: str
     history_summary: str
+    user_context: str
     rewritten_query: str
     expanded_queries: list[str]
     rag_results: str
     is_sufficient: bool
     web_results: str
     final_answer: str
-    collect_context: bool
 
 
 # ---------------------------------------------------------------------------
-# CRAG Helper Utilities & Nodes
+# CRAG Helper Utilities
 # ---------------------------------------------------------------------------
 
 @traceable(name="Rewrite Query", run_type="chain")
@@ -90,12 +81,12 @@ async def rewrite_query(query: str, history_summary: str = "") -> str:
 
     prompt = f"Chat History:\n{history_summary}\n\nLatest User Query: {query}"
     try:
-        response = await _llm.ainvoke([
+        response = await get_chat_llm(temperature=0.0).ainvoke([
             SystemMessage(content=QUERY_REWRITER_SYSTEM),
             HumanMessage(content=prompt),
         ])
         rewritten = response.content.strip() if isinstance(response.content, str) else str(response.content).strip()
-        return rewritten if rewritten else query
+        return rewritten or query
     except Exception:
         return query
 
@@ -111,7 +102,8 @@ async def evaluate_doc_context(query: str, doc_context: str) -> bool:
 
     prompt = f"User Query: {query}\n\nRetrieved Document Chunks:\n{doc_context[:4000]}"
     try:
-        result = await _evaluator_llm.ainvoke([
+        evaluator_llm = get_structured_llm(EvaluationResult, temperature=0.0)
+        result = await evaluator_llm.ainvoke([
             SystemMessage(content=EVALUATOR_SYSTEM),
             HumanMessage(content=prompt),
         ])
@@ -131,33 +123,46 @@ async def _expand_queries(query: str) -> list[str]:
     """
     prompt = (
         f"Generate exactly 2 alternative search queries for the following question. "
-        f"Return them as a Python list of strings (e.g. [\"query1\", \"query2\"]). "
+        f'Return them as a Python list of strings (e.g. ["query1", "query2"]). '
         f"Make them semantically distinct: one specific/technical, one conceptual/broad.\n\n"
         f"Original question: {query}"
     )
     try:
-        response = await _fast_llm.ainvoke([HumanMessage(content=prompt)])
+        response = await get_fast_llm(temperature=0.0).ainvoke([HumanMessage(content=prompt)])
         text = response.content.strip() if isinstance(response.content, str) else str(response.content).strip()
         found = re.findall(r'"([^"]+)"', text)
         queries = [q.strip() for q in found if q.strip()]
         if len(queries) >= 2:
-            return [query] + queries[:2]   # original + 2 variants
+            return [query] + queries[:2]
     except Exception as exc:
         logger.debug("[KnowledgeTeam] Query expansion failed (using original): %s", exc)
     return [query]
 
 
-def _rrf_merge(result_sets: list[str]) -> str:
-    """Merge multiple retrieval result strings into one deduplicated context."""
-    seen: set[str] = set()
-    merged: list[str] = []
+def rrf_merge(result_sets: list[str], k: int = 60) -> str:
+    """
+    Merge multiple retrieval result strings using Reciprocal Rank Fusion (RRF).
+
+    Each retriever result string separates ranked chunks with '\\n\\n---\\n\\n'.
+    Chunks appearing at higher ranks across multiple expanded queries receive
+    higher fused scores: score(chunk) = sum(1 / (k + rank)).
+    """
+    scores: dict[str, float] = {}
+    first_seen_order: dict[str, int] = {}
+    order_counter = 0
+
     for result in result_sets:
-        for chunk in result.split("\n\n"):
-            chunk = chunk.strip()
-            if chunk and chunk not in seen:
-                seen.add(chunk)
-                merged.append(chunk)
-    return "\n\n".join(merged)
+        if not result:
+            continue
+        chunks = [c.strip() for c in result.split("\n\n---\n\n") if c.strip()]
+        for rank, chunk in enumerate(chunks, start=1):
+            scores[chunk] = scores.get(chunk, 0.0) + (1.0 / (k + rank))
+            if chunk not in first_seen_order:
+                first_seen_order[chunk] = order_counter
+                order_counter += 1
+
+    ranked = sorted(scores.keys(), key=lambda c: (-scores[c], first_seen_order[c]))
+    return "\n\n---\n\n".join(ranked)
 
 
 # ---------------------------------------------------------------------------
@@ -173,10 +178,19 @@ async def rewrite_node(state: KnowledgeTeamState) -> dict:
 
 @traceable(name="Knowledge Retrieve Node", run_type="chain")
 async def retrieve_node(state: KnowledgeTeamState) -> dict:
-    """Expand query and fetch Qdrant vector chunks concurrently via thread pool."""
+    """
+    Fetch relevant Qdrant chunks concurrently.
+    For global-intent queries (e.g. 'summarize'), skips query expansion so only a
+    single full-document scroll executes instead of 3 redundant scrolls.
+    """
     standalone_query = state.get("rewritten_query") or state["query"]
-    expanded_queries = await _expand_queries(standalone_query)
-    logger.info("[KnowledgeTeam] Expanded to %d queries: %s", len(expanded_queries), expanded_queries)
+
+    if is_global_query(state["query"]) or is_global_query(standalone_query):
+        expanded_queries = [standalone_query]
+        logger.info("[KnowledgeTeam] Global-intent query detected; skipping query expansion.")
+    else:
+        expanded_queries = await _expand_queries(standalone_query)
+        logger.info("[KnowledgeTeam] Expanded to %d queries: %s", len(expanded_queries), expanded_queries)
 
     rag_tool = build_hybrid_retriever(
         user_id=state["user_id"],
@@ -195,7 +209,7 @@ async def retrieve_node(state: KnowledgeTeamState) -> dict:
         return_exceptions=True,
     )
     result_texts = [r for r in raw_results if isinstance(r, str) and r]
-    rag_results = _rrf_merge(result_texts) if result_texts else ""
+    rag_results = rrf_merge(result_texts) if result_texts else ""
     return {"expanded_queries": expanded_queries, "rag_results": rag_results}
 
 
@@ -228,26 +242,19 @@ async def synthesize_node(state: KnowledgeTeamState) -> dict:
         rag_results=state.get("rag_results", ""),
         web_results=state.get("web_results") or "None required (internal document context was complete).",
     )
-    messages = [SystemMessage(content=SYNTHESIZER_SYSTEM), HumanMessage(content=human_content)]
-    response = await _llm.ainvoke(messages)
+    messages = [SystemMessage(content=SYNTHESIZER_SYSTEM)]
+    if state.get("user_context"):
+        messages.append(SystemMessage(content=state["user_context"]))
+    messages.append(HumanMessage(content=human_content))
+
+    response = await get_chat_llm(temperature=0.0).ainvoke(messages)
     content = response.content if isinstance(response.content, str) else str(response.content)
     return {"final_answer": content}
 
 
 def _route_evaluation(state: KnowledgeTeamState) -> str:
-    """Route to web fallback if document context is insufficient, otherwise synthesize or finish."""
-    if not state.get("is_sufficient", True):
-        return "web_fallback"
-    if state.get("collect_context", False):
-        return END
-    return "synthesize"
-
-
-def _route_after_web_fallback(state: KnowledgeTeamState) -> str:
-    """After web fallback, finish if only collecting context, otherwise synthesize."""
-    if state.get("collect_context", False):
-        return END
-    return "synthesize"
+    """Route to web fallback if document context is insufficient, otherwise synthesize."""
+    return "web_fallback" if not state.get("is_sufficient", True) else "synthesize"
 
 
 # ---------------------------------------------------------------------------
@@ -273,17 +280,9 @@ def _build_knowledge_graph():
         {
             "synthesize": "synthesize",
             "web_fallback": "web_fallback",
-            END: END,
         },
     )
-    builder.add_conditional_edges(
-        "web_fallback",
-        _route_after_web_fallback,
-        {
-            "synthesize": "synthesize",
-            END: END,
-        },
-    )
+    builder.add_edge("web_fallback", "synthesize")
     builder.add_edge("synthesize", END)
 
     return builder.compile()
@@ -302,7 +301,7 @@ async def astream_knowledge_team(
     user_id: str,
     conversation_id: str,
     history: list | None = None,
-    collect_context: bool = False,
+    user_context: str = "",
 ):
     """
     Enterprise RAG streaming with Corrective RAG (CRAG) verification.
@@ -315,21 +314,19 @@ async def astream_knowledge_team(
         "user_id": user_id,
         "conversation_id": conversation_id,
         "history_summary": history_summary,
+        "user_context": user_context,
         "rewritten_query": "",
         "expanded_queries": [],
         "rag_results": "",
         "is_sufficient": True,
         "web_results": "",
         "final_answer": "",
-        "collect_context": collect_context,
     }
 
     yield {"type": "status", "message": "Analyzing query..."}
 
     synthesizing_started = False
     tokens_streamed = False
-    rag_results = ""
-    web_results = ""
 
     async for mode, payload in _knowledge_graph.astream(
         initial_state,
@@ -340,13 +337,10 @@ async def astream_knowledge_team(
                 if node_name == "rewrite":
                     yield {"type": "status", "message": "Searching documents..."}
                 elif node_name == "retrieve":
-                    rag_results = update.get("rag_results", "")
                     yield {"type": "status", "message": "Thinking..."}
                 elif node_name == "evaluate":
                     if not update.get("is_sufficient", True):
                         yield {"type": "status", "message": "Searching web for supplementary context..."}
-                elif node_name == "web_fallback":
-                    web_results = update.get("web_results", "")
                 elif node_name == "synthesize":
                     final_answer = update.get("final_answer", "")
                     if not tokens_streamed and final_answer:
@@ -361,15 +355,6 @@ async def astream_knowledge_team(
                     synthesizing_started = True
                     yield {"type": "status", "message": "Generating answer..."}
 
-                content = chunk.content
-                if isinstance(content, str) and content:
+                for text in extract_text_chunks(chunk.content):
                     tokens_streamed = True
-                    yield {"type": "token", "content": content}
-                elif isinstance(content, list):
-                    for block in content:
-                        if isinstance(block, dict) and block.get("type") == "text" and block.get("text"):
-                            tokens_streamed = True
-                            yield {"type": "token", "content": block["text"]}
-
-    if collect_context:
-        yield {"type": "context", "rag_results": rag_results, "web_results": web_results}
+                    yield {"type": "token", "content": text}

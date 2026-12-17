@@ -14,31 +14,49 @@ Token lifecycle:
   - Refresh token (7 day opaque) → sent only to /refresh to get a new access token
 """
 import asyncio
+from datetime import UTC, datetime, timedelta
 import secrets
+
 import asyncpg
-from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 
-from app.core.security import (
-    hash_password, verify_password,
-    create_access_token, create_refresh_token,
-)
 from app.core.dependencies import get_current_user, get_pool
-from app.db import (
-    create_user, get_user_by_email, get_user_by_id,
-    save_refresh_token, get_refresh_token,
-    delete_refresh_token, delete_all_user_refresh_tokens,
-    set_verification_token, verify_email_token,
-    set_password_reset_token, get_user_by_reset_token, reset_user_password,
-    update_user_profile, get_memory_enabled,
+from app.core.security import (
+    create_access_token,
+    create_refresh_token,
+    hash_password,
+    verify_password,
 )
-from app.schemas import (
-    RegisterRequest, LoginRequest, RefreshRequest, LogoutRequest,
-    TokenResponse, UserMeResponse, VerifyEmailRequest,
-    ForgotPasswordRequest, ResetPasswordRequest, UpdateProfileRequest,
+from app.db import (
+    create_user,
+    delete_all_user_refresh_tokens,
+    delete_refresh_token,
+    get_refresh_token,
+    get_user_by_email,
+    get_user_by_id,
+    get_user_by_reset_token,
+    reset_user_password,
+    rotate_refresh_token,
+    save_refresh_token,
+    set_password_reset_token,
+    set_verification_token,
+    update_user_profile,
+    verify_email_token,
 )
 from app.middleware.rate_limit import limiter
-from app.services.email import send_verification_email, send_password_reset_email
+from app.schemas import (
+    ForgotPasswordRequest,
+    LoginRequest,
+    LogoutRequest,
+    RefreshRequest,
+    RegisterRequest,
+    ResetPasswordRequest,
+    TokenResponse,
+    UpdateProfileRequest,
+    UserMeResponse,
+    VerifyEmailRequest,
+)
+from app.services.email import send_password_reset_email, send_verification_email
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Auth"])
 
@@ -70,9 +88,8 @@ async def register(
     pool: asyncpg.Pool = Depends(get_pool),
 ):
     """
-    Register a new user account.
-    Sends a verification email. Returns tokens so the client can access
-    the app immediately, but the email gate is enforced on login.
+    Register a new user account and send a verification email.
+    Returns empty tokens with `needs_verification=True` until email verification completes.
     """
     existing = await get_user_by_email(pool, body.email)
     if existing:
@@ -169,9 +186,26 @@ async def refresh(body: RefreshRequest, pool: asyncpg.Pool = Depends(get_pool)):
             detail="User no longer exists.",
         )
 
-    # Rotate: delete old, issue new pair
-    await delete_refresh_token(pool, body.refresh_token)
-    return await _issue_tokens(pool, str(user["id"]), user["email"])
+    # Atomically revoke old refresh token and persist a fresh one inside a single transaction
+    user_id = str(user["id"])
+    new_refresh_token, new_expires_at = create_refresh_token()
+    rotated = await rotate_refresh_token(
+        pool,
+        old_token=body.refresh_token,
+        user_id=user_id,
+        new_token=new_refresh_token,
+        new_expires_at=new_expires_at,
+    )
+    if not rotated:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh token is invalid or has already been used. Please log in again.",
+        )
+
+    return TokenResponse(
+        access_token=create_access_token(user_id, user["email"]),
+        refresh_token=new_refresh_token,
+    )
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -204,12 +238,17 @@ async def me(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User no longer exists.",
         )
+    memory_enabled = (
+        user["memory_enabled"]
+        if user.get("memory_enabled") is not None
+        else True
+    )
     return UserMeResponse(
         user_id=str(user["id"]),
         email=user["email"],
         is_verified=user.get("is_verified", False),
         full_name=user.get("full_name") or "",
-        memory_enabled=await get_memory_enabled(pool, str(user["id"])),
+        memory_enabled=memory_enabled,
         age=user.get("age"),
         profession=user.get("profession") or "",
         city=user.get("city") or "",
@@ -258,7 +297,7 @@ async def forgot_password(
     user = await get_user_by_email(pool, body.email)
     if user:
         token = secrets.token_urlsafe(32)
-        expires_at = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=30)
+        expires_at = datetime.now(UTC).replace(tzinfo=None) + timedelta(minutes=30)
         stored = await set_password_reset_token(pool, body.email, token, expires_at)
         if stored:
             # Send password reset email via FastAPI managed background task (non-blocking, safe from GC)

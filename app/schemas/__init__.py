@@ -4,6 +4,8 @@ app/schemas — Pydantic request/response models.
 Re-exports all models so consumers can use:
     from app.schemas import ChatRequest, TokenResponse, ...
 """
+from app.schemas.common import UUIDStr
+
 from app.schemas.auth import (
     RegisterRequest,
     LoginRequest,
@@ -43,6 +45,7 @@ from app.schemas.memory import (
 )
 
 __all__ = [
+    "UUIDStr",
     "RegisterRequest",
     "LoginRequest",
     "TokenResponse",

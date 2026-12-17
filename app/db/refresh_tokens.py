@@ -56,3 +56,40 @@ async def delete_all_user_refresh_tokens(pool: asyncpg.Pool, user_id: str) -> No
         "DELETE FROM refresh_tokens WHERE user_id = $1",
         user_id,
     )
+
+
+async def rotate_refresh_token(
+    pool: asyncpg.Pool,
+    old_token: str,
+    user_id: str,
+    new_token: str,
+    new_expires_at: datetime,
+) -> bool:
+    """
+    Atomically revoke `old_token` and persist `new_token` inside a single transaction.
+    Returns True if rotation succeeded, or False if `old_token` was already consumed/revoked.
+    """
+    async with pool.acquire() as conn, conn.transaction():
+        deleted = await conn.execute(
+            """
+            DELETE FROM refresh_tokens
+            WHERE token = $1
+              AND user_id = $2
+              AND expires_at > (NOW() AT TIME ZONE 'utc')
+            """,
+            old_token,
+            user_id,
+        )
+        if deleted != "DELETE 1":
+            return False
+
+        await conn.execute(
+            """
+            INSERT INTO refresh_tokens (user_id, token, expires_at)
+            VALUES ($1, $2, $3)
+            """,
+            user_id,
+            new_token,
+            new_expires_at,
+        )
+        return True

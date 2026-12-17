@@ -52,22 +52,44 @@ async def save_message(
     role: str,
     content: str,
     metadata: dict | None = None,
-) -> None:
+) -> str:
     """
     Insert a single chat message and bump the parent conversation's updated_at timestamp.
     Wrapped in an atomic transaction to ensure data consistency.
 
     Args:
         metadata: Optional dict stored as JSONB. Used for image_count, image_summaries, etc.
+
+    Returns:
+        The UUID string of the newly created message row.
     """
     meta_json = json.dumps(metadata) if metadata else "{}"
-    async with pool.acquire() as conn:
-        async with conn.transaction():
-            await conn.execute(
-                "INSERT INTO messages (conversation_id, role, content, metadata) VALUES ($1, $2, $3, $4::jsonb)",
-                conversation_id, role, content, meta_json,
-            )
-            await conn.execute(
-                "UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = $1",
-                conversation_id,
-            )
+    async with pool.acquire() as conn, conn.transaction():
+        row = await conn.fetchrow(
+            "INSERT INTO messages (conversation_id, role, content, metadata) VALUES ($1, $2, $3, $4::jsonb) RETURNING id",
+            conversation_id, role, content, meta_json,
+        )
+        await conn.execute(
+            "UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = $1",
+            conversation_id,
+        )
+    return str(row["id"])
+
+
+async def attach_message_image_urls(
+    pool: asyncpg.Pool,
+    message_id: str,
+    image_urls: list[str],
+) -> None:
+    """Attach persisted S3 image URLs to a specific message row's JSONB metadata."""
+    if not image_urls:
+        return
+    await pool.execute(
+        """
+        UPDATE messages
+        SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{image_urls}', $1::jsonb)
+        WHERE id = $2
+        """,
+        json.dumps(image_urls),
+        message_id,
+    )

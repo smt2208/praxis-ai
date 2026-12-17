@@ -8,20 +8,17 @@ is independently testable, and keeps orchestrator.py lean.
 Public API:
     resolve_route(query, history_text, doc_context, has_documents, has_images, image_context) -> RouteDecision
 """
-import re
 import logging
-from typing import Literal
+import re
 
-from pydantic import BaseModel
-from langchain_openai import ChatOpenAI
 from langchain_core.messages import HumanMessage, SystemMessage
+from pydantic import BaseModel
 
-from app.config import DEFAULT_MODEL
 from app.agents.prompts.orchestrator import ROUTER_SYSTEM
+from app.agents.types import AgentRoute
+from app.core.llm import get_structured_llm
 
 logger = logging.getLogger(__name__)
-
-RouteLabel = Literal["vision_agent", "knowledge_team", "research_team", "follow_up", "general"]
 
 
 # ---------------------------------------------------------------------------
@@ -34,15 +31,13 @@ class RouteDecision(BaseModel):
 
     primary_route: The main department to handle the query.
     """
-    primary_route: RouteLabel
+
+    primary_route: AgentRoute
 
 
-# ---------------------------------------------------------------------------
-# LLMs (module-level singletons — instantiated once at import time)
-# ---------------------------------------------------------------------------
-
-_ceo_llm = ChatOpenAI(model=DEFAULT_MODEL, temperature=0)
-router_llm = _ceo_llm.with_structured_output(RouteDecision)
+def _get_router_llm():
+    """Return the lazily cached structured-output router LLM."""
+    return get_structured_llm(RouteDecision, temperature=0.0)
 
 
 # ---------------------------------------------------------------------------
@@ -72,7 +67,7 @@ _RESEARCH = re.compile(
 )
 
 
-def _fast_route(query: str, *, has_history: bool, has_images: bool, has_documents: bool) -> RouteDecision | None:
+def _fast_route(query: str, *, has_history: bool, has_images: bool) -> RouteDecision | None:
     """
     Return a RouteDecision for obvious intents (0 ms, no LLM call), or None to
     fall through to the LLM router.
@@ -85,18 +80,18 @@ def _fast_route(query: str, *, has_history: bool, has_images: bool, has_document
       5. Else            → None (LLM decides)
     """
     if has_images:
-        return RouteDecision(primary_route="vision_agent")
+        return RouteDecision(primary_route=AgentRoute.VISION)
 
     q = query.strip()
 
     if _TRIVIAL.match(q):
-        return RouteDecision(primary_route="follow_up")
+        return RouteDecision(primary_route=AgentRoute.FOLLOW_UP)
 
     if has_history and _FOLLOW_UP.match(q):
-        return RouteDecision(primary_route="follow_up")
+        return RouteDecision(primary_route=AgentRoute.FOLLOW_UP)
 
     if _RESEARCH.search(q):
-        return RouteDecision(primary_route="research_team")
+        return RouteDecision(primary_route=AgentRoute.RESEARCH)
 
     return None
 
@@ -106,9 +101,9 @@ def _fast_route(query: str, *, has_history: bool, has_images: bool, has_document
 # ---------------------------------------------------------------------------
 
 # Routes that require a specific asset to be present
-_ASSET_GATES = {
-    "knowledge_team": "has_documents",
-    "vision_agent": "has_images",
+_ASSET_GATES: dict[AgentRoute, str] = {
+    AgentRoute.KNOWLEDGE: "has_documents",
+    AgentRoute.VISION: "has_images",
 }
 
 
@@ -121,10 +116,9 @@ def _apply_hard_gates(decision: RouteDecision, has_documents: bool, has_images: 
     assets = {"has_documents": has_documents, "has_images": has_images}
     primary = decision.primary_route
 
-    # Gate the primary route
     required = _ASSET_GATES.get(primary)
     if required and not assets[required]:
-        primary = "general"
+        primary = AgentRoute.GENERAL
 
     return RouteDecision(primary_route=primary)
 
@@ -172,7 +166,7 @@ async def resolve_route(
       4. Crash-proof fallback — route to 'general' if LLM call fails
     """
     # 1. Fast-path
-    fast = _fast_route(query, has_history=bool(history_text), has_images=has_images, has_documents=has_documents)
+    fast = _fast_route(query, has_history=bool(history_text), has_images=has_images)
     if fast:
         decision = _apply_hard_gates(fast, has_documents, has_images)
         logger.info("[Router] Fast-path: '%s' -> %s", query[:60], decision.primary_route)
@@ -182,16 +176,16 @@ async def resolve_route(
     try:
         context_block = "\n".join(filter(None, [doc_context, image_context]))
         messages = _build_routing_prompt(query, history_text, context_block)
-        raw_decision = await router_llm.ainvoke(messages)
+        raw_decision = await _get_router_llm().ainvoke(messages)
         if isinstance(raw_decision, RouteDecision):
             decision = raw_decision
         elif isinstance(raw_decision, dict):
             decision = RouteDecision(**raw_decision)
         else:
-            decision = RouteDecision(primary_route="general")
+            decision = RouteDecision(primary_route=AgentRoute.GENERAL)
     except Exception as exc:
         logger.error("[Router] LLM routing failed, falling back to 'general': %s", exc)
-        decision = RouteDecision(primary_route="general")
+        decision = RouteDecision(primary_route=AgentRoute.GENERAL)
 
     # 3. Hard gates
     decision = _apply_hard_gates(decision, has_documents, has_images)

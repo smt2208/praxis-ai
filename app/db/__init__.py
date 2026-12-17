@@ -23,6 +23,7 @@ from app.db.users import (
 from app.db.conversations import (
     create_conversation,
     get_conversations_by_user,
+    prune_empty_conversations,
     delete_conversation,
     verify_conversation_ownership,
     get_conversation_has_documents,
@@ -34,13 +35,13 @@ from app.db.conversations import (
 from app.db.messages import (
     get_history,
     save_message,
+    attach_message_image_urls,
 )
 
 from app.db.documents import (
     check_document_exists,
     add_conversation_document,
     get_conversation_documents,
-    delete_conversation_qdrant_chunks,
 )
 
 from app.db.refresh_tokens import (
@@ -48,6 +49,7 @@ from app.db.refresh_tokens import (
     get_refresh_token,
     delete_refresh_token,
     delete_all_user_refresh_tokens,
+    rotate_refresh_token,
 )
 
 __all__ = [
@@ -65,6 +67,7 @@ __all__ = [
     "set_memory_enabled",
     "create_conversation",
     "get_conversations_by_user",
+    "prune_empty_conversations",
     "delete_conversation",
     "verify_conversation_ownership",
     "get_conversation_has_documents",
@@ -73,13 +76,14 @@ __all__ = [
     "update_conversation_title",
     "get_history",
     "save_message",
+    "attach_message_image_urls",
     "check_document_exists",
     "add_conversation_document",
     "get_conversation_documents",
-    "delete_conversation_qdrant_chunks",
     "save_refresh_token",
     "get_refresh_token",
     "delete_refresh_token",
     "delete_all_user_refresh_tokens",
+    "rotate_refresh_token",
 ]
 

@@ -10,10 +10,10 @@ Startup sequence (via lifespan):
   6. App ready (v1.1.0-prod)
 """
 # ruff: noqa: E402
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 import logging
 import os
-from typing import AsyncGenerator
 
 # ── Logging must be configured before any other imports emit log records ──
 from app.core.logging import configure_logging
@@ -27,6 +27,7 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
 from app.config import get_settings
+from app.core.http_client import close_http_client
 from app.db import init_db_pool
 from app.routers.auth import router as auth_router
 from app.routers.health import router as health_router
@@ -34,18 +35,19 @@ from app.routers.conversations import router as conversations_router
 from app.routers.chat import router as chat_router
 from app.routers.ingest import router as ingest_router
 from app.routers.memory import router as memory_router
+from app.services.vector_store import close_vector_clients
 from app.services.warmup import warmup_all_services
 from app.middleware.rate_limit import limiter, rate_limit_handler
 from app.middleware.request_logging import RequestLoggingMiddleware
 
-settings = get_settings()
 logger = logging.getLogger(__name__)
 
 
 # --- Lifespan ----------------------------------------------------------
 
 @asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncGenerator:
+async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    settings = get_settings()
     # ── Startup ──────────────────────────────────────────────────────
     if settings.openai_api_key:
         os.environ.setdefault("OPENAI_API_KEY", settings.openai_api_key)
@@ -60,13 +62,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator:
     app.state.db_pool = await init_db_pool(settings)
     logger.info("[startup] Database ready. Tables ensured.")
 
-    # Pre-warm FastEmbed BM25 sparse model and Mem0 memory instance to eliminate first-query cold start latency
+    # Pre-warm FastEmbed BM25 sparse model, Qdrant client, and Mem0 memory instance
     await warmup_all_services()
 
     yield
 
     # ── Shutdown ─────────────────────────────────────────────────────
-    logger.info("[shutdown] Closing database pool...")
+    logger.info("[shutdown] Closing shared HTTP, vector, and database clients...")
+    await close_http_client()
+    close_vector_clients()
     await app.state.db_pool.close()
 
 
@@ -120,7 +124,7 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=get_settings().cors_origins_list,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -138,4 +142,5 @@ app.include_router(memory_router)
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("app.main:app", host=settings.api_host, port=settings.api_port, reload=True)
+    _settings = get_settings()
+    uvicorn.run("app.main:app", host=_settings.api_host, port=_settings.api_port, reload=_settings.api_reload)

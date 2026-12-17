@@ -5,6 +5,7 @@ S3 image storage service for persisting chat images across conversation turns.
 Uploads base64 data-URI images to S3 and returns public URLs that can be
 stored in message metadata and reloaded by the vision agent on future turns.
 """
+import asyncio
 import base64
 import logging
 import uuid
@@ -17,8 +18,6 @@ from app.config import get_settings
 
 logger = logging.getLogger(__name__)
 
-settings = get_settings()
-
 # Lazy-initialised S3 client (created on first call, not at import time)
 _s3_client = None
 
@@ -27,6 +26,7 @@ def _get_s3_client():
     """Return a reusable boto3 S3 client, creating it once on first call."""
     global _s3_client
     if _s3_client is None:
+        settings = get_settings()
         client_kwargs = {"region_name": settings.aws_s3_region}
         if settings.aws_access_key_id and settings.aws_secret_access_key:
             client_kwargs["aws_access_key_id"] = settings.aws_access_key_id
@@ -73,6 +73,7 @@ def upload_image_to_s3(data_uri: str, conversation_id: str) -> str | None:
     Returns:
         The public S3 URL of the uploaded image, or None if upload fails.
     """
+    settings = get_settings()
     if not settings.aws_s3_bucket:
         logger.warning("[Storage] S3 bucket not configured, skipping image upload")
         return None
@@ -110,14 +111,13 @@ async def upload_images_to_s3(data_uris: list[str], conversation_id: str) -> lis
     Returns:
         List of S3 URLs for successfully uploaded images.
     """
-    import asyncio
-
+    settings = get_settings()
     if not settings.aws_s3_bucket or not data_uris:
         return []
 
     tasks = [
         asyncio.to_thread(upload_image_to_s3, uri, conversation_id)
-        for uri in data_uris[:5]  # Safety cap at 5 images
+        for uri in data_uris[:settings.max_images_per_message]
     ]
     results = await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -133,6 +133,7 @@ async def upload_images_to_s3(data_uris: list[str], conversation_id: str) -> lis
 
 def delete_conversation_s3_images(conversation_id: str) -> None:
     """Delete all S3 objects stored under chat-images/{conversation_id}/."""
+    settings = get_settings()
     if not settings.aws_s3_bucket:
         return
 

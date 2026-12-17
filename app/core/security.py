@@ -11,14 +11,12 @@ Token strategy:
     by deleting the DB row — no need to wait for expiry.
 """
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import bcrypt
 from jose import JWTError, jwt
 
 from app.config import get_settings
-
-settings = get_settings()
 
 
 # --- Password helpers --------------------------------------------------
@@ -26,14 +24,14 @@ settings = get_settings()
 def hash_password(plain: str) -> str:
     """Return a bcrypt hash of the plain-text password."""
     salt = bcrypt.gensalt()
-    hashed = bcrypt.hashpw(plain.encode('utf-8'), salt)
-    return hashed.decode('utf-8')
+    hashed = bcrypt.hashpw(plain.encode("utf-8"), salt)
+    return hashed.decode("utf-8")
 
 
 def verify_password(plain: str, hashed: str) -> bool:
     """Return True if *plain* matches the stored bcrypt *hashed* value."""
     try:
-        return bcrypt.checkpw(plain.encode('utf-8'), hashed.encode('utf-8'))
+        return bcrypt.checkpw(plain.encode("utf-8"), hashed.encode("utf-8"))
     except (ValueError, TypeError):
         return False
 
@@ -50,7 +48,8 @@ def create_access_token(user_id: str, email: str) -> str:
       type  → "access" (guards against accidentally accepting a refresh JWT)
       exp   → expiry timestamp
     """
-    expire = datetime.now(timezone.utc) + timedelta(
+    settings = get_settings()
+    expire = datetime.now(UTC) + timedelta(
         minutes=settings.access_token_expire_minutes
     )
     payload = {
@@ -71,6 +70,7 @@ def decode_access_token(token: str) -> dict:
       - Token has expired
       - Token type is not "access" (prevents refresh tokens being used as access tokens)
     """
+    settings = get_settings()
     payload = jwt.decode(token, settings.secret_key, algorithms=[settings.algorithm])
     if payload.get("type") != "access":
         raise JWTError("Token type mismatch — not an access token.")
@@ -91,8 +91,9 @@ def create_refresh_token() -> tuple[str, datetime]:
       - A JWT refresh token cannot be revoked before its expiry without
         a blocklist — which adds DB complexity anyway.
     """
+    settings = get_settings()
     token = secrets.token_urlsafe(64)       # 86-char URL-safe base64 string
-    expires_at = (datetime.now(timezone.utc) + timedelta(
+    expires_at = (datetime.now(UTC) + timedelta(
         days=settings.refresh_token_expire_days
     )).replace(tzinfo=None)
     return token, expires_at

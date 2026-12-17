@@ -15,7 +15,7 @@ from functools import lru_cache
 
 from mem0 import Memory
 
-from app.config import get_settings, FAST_MODEL
+from app.config import get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -41,14 +41,14 @@ def _get_memory() -> Memory:
         "llm": {
             "provider": "openai",
             "config": {
-                "model": FAST_MODEL,
+                "model": settings.fast_model,
                 "api_key": settings.openai_api_key,
             },
         },
         "embedder": {
             "provider": "openai",
             "config": {
-                "model": "text-embedding-3-small",
+                "model": settings.embedding_model,
                 "api_key": settings.openai_api_key,
             },
         },

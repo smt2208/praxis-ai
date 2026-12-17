@@ -59,11 +59,11 @@ export const Sidebar = ({
       <div className={`sidebar-overlay ${isOpen ? 'open' : ''}`} onClick={onClose} />
       <aside className={`chat-sidebar ${isOpen ? 'open' : 'collapsed'}`}>
         <div className="sidebar-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontWeight: 700, fontSize: '1.1rem', color: 'var(--text-main)' }}>
-            <img src="/logo.png" alt="Praxis Logo" style={{ width: 26, height: 26, borderRadius: '6px', objectFit: 'contain' }} />
+          <div className="sidebar-brand">
+            <img src="/logo.png" alt="Praxis Logo" className="sidebar-brand-logo" />
             <span>Praxis</span>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+          <div className="sidebar-header-actions">
             <button className="sidebar-collapse-btn" onClick={onToggleSidebar || onClose} title="Hide sidebar">
               <PanelLeftClose size={18} />
             </button>
@@ -78,13 +78,13 @@ export const Sidebar = ({
           <span>New Conversation</span>
         </button>
 
-        <div style={{ padding: '8px 16px 4px', fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-dim)', textTransform: 'uppercase' }}>
+        <div className="sidebar-section-label">
           Recent Chats
         </div>
 
         <div className="conversations-list">
           {conversations.length === 0 ? (
-            <div style={{ padding: '16px', color: 'var(--text-dim)', fontSize: '0.85rem', textAlign: 'center' }}>
+            <div className="sidebar-empty-state">
               No conversations yet. Click "New Conversation" to start.
             </div>
           ) : (
@@ -96,33 +96,15 @@ export const Sidebar = ({
                   key={convId}
                   className={`conversation-item ${convId === activeConvId ? 'active' : ''}`}
                   onClick={() => onSelectConv(convId)}
-                  style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', overflow: 'hidden', flex: 1 }}>
-                    <MessageSquare size={16} style={{ flexShrink: 0 }} />
+                  <div className="conversation-item-main">
+                    <MessageSquare size={16} className="conversation-item-icon" />
                     <span className="conv-title">{conv.title || 'Untitled'}</span>
                   </div>
                   <button
                     onClick={(e) => handleDeleteClick(e, convId)}
                     title={isConfirming ? 'Click again to confirm delete' : 'Delete conversation'}
-                    style={{
-                      background: isConfirming ? 'rgba(239, 68, 68, 0.12)' : 'none',
-                      border: isConfirming ? '1px solid rgba(239, 68, 68, 0.25)' : 'none',
-                      cursor: 'pointer',
-                      color: isConfirming ? 'var(--accent-rose)' : 'var(--text-dim)',
-                      padding: isConfirming ? '2px 8px' : '2px 4px',
-                      borderRadius: '4px',
-                      flexShrink: 0,
-                      opacity: isConfirming ? 1 : 0.5,
-                      transition: 'all 0.2s ease',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                      fontSize: '0.72rem',
-                      fontWeight: isConfirming ? 600 : 400,
-                    }}
-                    onMouseEnter={(e) => { if (!isConfirming) { e.currentTarget.style.opacity = '1'; e.currentTarget.style.color = 'var(--accent-rose)'; } }}
-                    onMouseLeave={(e) => { if (!isConfirming) { e.currentTarget.style.opacity = '0.5'; e.currentTarget.style.color = 'var(--text-dim)'; } }}
+                    className={`conv-delete-btn${isConfirming ? ' confirming' : ''}`}
                   >
                     {isConfirming ? (
                       <>
@@ -140,46 +122,28 @@ export const Sidebar = ({
         </div>
 
         <div className="sidebar-footer">
-          <div className="user-profile" style={{ justifyContent: 'space-between' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', overflow: 'hidden' }}>
+          <div className="user-profile user-profile-row">
+            <div className="user-profile-info">
               <div className="user-avatar">{getInitials(user)}</div>
-              <div style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-                <span className="user-email" style={{ fontWeight: 600, fontSize: '0.85rem' }}>
+              <div className="user-profile-meta">
+                <span className="user-email user-display-name">
                   {getDisplayName(user)}
                 </span>
                 {user?.full_name && (
-                  <span style={{ fontSize: '0.72rem', color: 'var(--text-dim)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <span className="user-email-sub">
                     {user.email}
                   </span>
                 )}
               </div>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <div className="sidebar-footer-actions">
               <ThemeToggle />
 
               <button
                 onClick={() => setIsSettingsOpen(true)}
                 title="Settings"
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: 'var(--text-muted)',
-                  cursor: 'pointer',
-                  padding: '6px',
-                  borderRadius: '6px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.color = 'var(--text-main)';
-                  e.currentTarget.style.background = 'var(--bg-card-hover)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.color = 'var(--text-muted)';
-                  e.currentTarget.style.background = 'none';
-                }}
+                className="sidebar-icon-btn"
               >
                 <Settings size={18} />
               </button>
@@ -187,8 +151,7 @@ export const Sidebar = ({
           </div>
 
           <button
-            className="btn btn-secondary"
-            style={{ width: '100%', padding: '9px', fontSize: '0.85rem' }}
+            className="btn btn-secondary sidebar-signout-btn"
             onClick={() => logout(false)}
             title="Sign Out"
           >

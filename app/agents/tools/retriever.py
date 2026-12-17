@@ -11,14 +11,14 @@ Two-mode retrieval strategy:
 """
 import asyncio
 
-from pydantic import SecretStr
 from langchain_core.tools import StructuredTool
-from langchain_openai import OpenAIEmbeddings
-from langchain_qdrant import QdrantVectorStore, RetrievalMode
 
 from app.config import get_settings
-
-settings = get_settings()
+from app.services.vector_store import (
+    build_conversation_filter,
+    get_qdrant_client,
+    get_vector_store,
+)
 
 # Query intents that need the ENTIRE document, not just top-k similar chunks.
 _GLOBAL_INTENT_KEYWORDS = frozenset({
@@ -32,54 +32,29 @@ _GLOBAL_INTENT_KEYWORDS = frozenset({
 })
 
 
-def _is_global_query(query: str) -> bool:
+def is_global_query(query: str) -> bool:
     """Return True if the query requires the full document rather than targeted chunks."""
     q = query.lower()
     return any(kw in q for kw in _GLOBAL_INTENT_KEYWORDS)
 
 
+_is_global_query = is_global_query
+
+
 def build_hybrid_retriever(user_id: str, conversation_id: str) -> StructuredTool:
     """
-    Build a Qdrant hybrid retriever filtered to a specific conversation's documents.
+    Build a Qdrant hybrid retriever filtered to a specific conversation's documents,
+    reusing the shared vector store and Qdrant client singletons.
     """
-    from langchain_qdrant import FastEmbedSparse
-    from qdrant_client.models import Filter, FieldCondition, MatchValue
-
-    user_filter = Filter(
-        should=[
-            Filter(
-                must=[
-                    FieldCondition(key="user_id", match=MatchValue(value=user_id)),
-                    FieldCondition(key="conversation_id", match=MatchValue(value=conversation_id)),
-                ]
-            ),
-            Filter(
-                must=[
-                    FieldCondition(key="metadata.user_id", match=MatchValue(value=user_id)),
-                    FieldCondition(key="metadata.conversation_id", match=MatchValue(value=conversation_id)),
-                ]
-            ),
-        ]
-    )
+    settings = get_settings()
+    user_filter = build_conversation_filter(conversation_id=conversation_id, user_id=user_id)
 
     try:
-        vector_store = QdrantVectorStore.from_existing_collection(
-            embedding=OpenAIEmbeddings(
-                model="text-embedding-3-small",
-                api_key=SecretStr(settings.openai_api_key),
-            ),
-            sparse_embedding=FastEmbedSparse(model_name="Qdrant/bm25"),
-            collection_name=settings.qdrant_collection_name,
-            url=settings.qdrant_url,
-            api_key=settings.qdrant_api_key or None,
-            retrieval_mode=RetrievalMode.HYBRID,
-            vector_name="dense",
-            sparse_vector_name="sparse",
-        )
+        vector_store = get_vector_store()
         retriever = vector_store.as_retriever(
-            search_kwargs={"k": 10, "filter": user_filter}
+            search_kwargs={"k": settings.rag_top_k, "filter": user_filter}
         )
-        qdrant_client = vector_store.client
+        qdrant_client = get_qdrant_client()
     except Exception as exc:
         error_text = str(exc)
 

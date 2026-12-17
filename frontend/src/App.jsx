@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
+import { ToastProvider } from './context/ToastContext';
 import { Navbar } from './components/common/Navbar';
 import { HeroSection } from './components/landing/HeroSection';
 import { ArchitectureShowcase } from './components/landing/ArchitectureShowcase';
@@ -12,6 +13,7 @@ import { ResetPasswordPage } from './components/auth/ResetPasswordPage';
 import { Sidebar } from './components/chat/Sidebar';
 import { ChatWindow } from './components/chat/ChatWindow';
 import { ServerOfflineModal } from './components/common/ServerOfflineModal';
+import { useConversations } from './hooks/useConversations';
 import { api } from './services/api';
 
 import './styles/index.css';
@@ -19,22 +21,21 @@ import './styles/landing.css';
 import './styles/auth.css';
 import './styles/chat.css';
 
-// Simple path-based routing — no router library needed
-const currentPath = window.location.pathname;
 const MainLayout = () => {
   const { isAuthenticated, loading } = useAuth();
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalTab, setAuthModalTab] = useState('login');
 
-  // Chat state
-  const [conversations, setConversations] = useState([]);
-  const [activeConvId, setActiveConvId] = useState(() => {
-    try {
-      return localStorage.getItem('praxis_active_conv_id') || null;
-    } catch {
-      return null;
-    }
-  });
+  const {
+    conversations,
+    activeConvId,
+    activeTitle,
+    selectConversation,
+    loadConversations,
+    createNewConversation,
+    deleteConversation,
+  } = useConversations({ isAuthenticated, loading });
+
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     if (typeof window === 'undefined') return true;
     if (window.innerWidth <= 768) return false;
@@ -62,79 +63,9 @@ const MainLayout = () => {
     } catch {}
   }, []);
 
-  const handleSetActiveConv = useCallback((id) => {
-    setActiveConvId(id || null);
-    try {
-      if (id) {
-        localStorage.setItem('praxis_active_conv_id', id);
-      } else {
-        localStorage.removeItem('praxis_active_conv_id');
-      }
-    } catch {}
-  }, []);
-
-  // When user becomes authenticated, load their conversations
-  useEffect(() => {
-    if (loading) return; // Wait until initial session check completes to avoid premature reset
-
-    if (isAuthenticated) {
-      loadConversations();
-    } else {
-      // Confirmed logged out: reset chat state
-      setConversations([]);
-      setActiveConvId(null);
-      try {
-        localStorage.removeItem('praxis_active_conv_id');
-      } catch {}
-    }
-  }, [isAuthenticated, loading]);
-
-  const loadConversations = async () => {
-    try {
-      const res = await api.getConversations();
-      const list = res.conversations || [];
-      setConversations(list);
-
-      // Restore active conversation from localStorage on initial load / refresh
-      const savedConvId = localStorage.getItem('praxis_active_conv_id');
-      if (savedConvId) {
-        const match = list.find(c => String(c.conversation_id || c.id) === String(savedConvId));
-        if (match) {
-          setActiveConvId(String(match.conversation_id || match.id));
-        } else if (list.length > 0) {
-          // Previously selected conversation no longer exists
-          localStorage.removeItem('praxis_active_conv_id');
-          setActiveConvId(null);
-        }
-      }
-    } catch (err) {
-      console.error('Failed to load conversations:', err);
-    }
-  };
-
   const handleOpenAuth = (tab = 'login') => {
     setAuthModalTab(tab);
     setAuthModalOpen(true);
-  };
-
-  const handleCreateNewConversation = () => {
-    // Simply reset to fresh chat screen without pre-creating an empty DB row
-    handleSetActiveConv(null);
-    // Note: Sidebar is NOT collapsed automatically. The user controls sidebar visibility.
-  };
-
-  const handleDeleteConversation = async (convId) => {
-    try {
-      await api.deleteConversation(convId);
-      // Remove from local list
-      setConversations((prev) => prev.filter(c => (c.conversation_id || c.id) !== convId));
-      // If the deleted one was active, open a new conversation
-      if (convId === activeConvId) {
-        handleCreateNewConversation();
-      }
-    } catch (err) {
-      console.error('Failed to delete conversation:', err);
-    }
   };
 
   if (loading) {
@@ -150,7 +81,7 @@ const MainLayout = () => {
   // ─── If authenticated → always go straight to the chat workspace ───
   if (isAuthenticated) {
     const handleSelectConv = (id) => {
-      handleSetActiveConv(id);
+      selectConversation(id);
       if (window.innerWidth <= 768) {
         handleCloseSidebar();
       }
@@ -162,17 +93,17 @@ const MainLayout = () => {
           conversations={conversations}
           activeConvId={activeConvId}
           onSelectConv={handleSelectConv}
-          onNewConv={handleCreateNewConversation}
-          onDeleteConv={handleDeleteConversation}
+          onNewConv={createNewConversation}
+          onDeleteConv={deleteConversation}
           isOpen={sidebarOpen}
           onToggleSidebar={handleToggleSidebar}
           onClose={handleCloseSidebar}
         />
         <ChatWindow
           conversationId={activeConvId}
-          activeTitle={conversations.find(c => (c.conversation_id || c.id) === activeConvId)?.title}
+          activeTitle={activeTitle}
           onRefreshConversations={loadConversations}
-          onSelectActiveConv={handleSetActiveConv}
+          onSelectActiveConv={selectConversation}
           onToggleSidebar={handleToggleSidebar}
           sidebarOpen={sidebarOpen}
         />
@@ -213,17 +144,9 @@ export default function App() {
   const [serverChecked, setServerChecked] = useState(false);
 
   const checkServerHealth = useCallback(async () => {
-    try {
-      const API_BASE = import.meta.env.VITE_API_BASE_URL ?? (import.meta.env.DEV ? 'http://localhost:8000' : '');
-      const res = await fetch(`${API_BASE}/health`, {
-        signal: AbortSignal.timeout(4000),
-      });
-      setServerOffline(!res.ok);
-    } catch {
-      setServerOffline(true);
-    } finally {
-      setServerChecked(true);
-    }
+    const healthy = await api.checkHealth();
+    setServerOffline(!healthy);
+    setServerChecked(true);
   }, []);
 
   useEffect(() => {
@@ -241,6 +164,9 @@ export default function App() {
       </ThemeProvider>
     );
   }
+
+  // Evaluate path inside App rather than at module import time
+  const currentPath = window.location.pathname;
 
   // Render the password reset page for users arriving from the reset email link
   if (currentPath === '/reset-password') {
@@ -272,9 +198,11 @@ export default function App() {
 
   return (
     <ThemeProvider>
-      <AuthProvider>
-        <MainLayout />
-      </AuthProvider>
+      <ToastProvider>
+        <AuthProvider>
+          <MainLayout />
+        </AuthProvider>
+      </ToastProvider>
     </ThemeProvider>
   );
 }

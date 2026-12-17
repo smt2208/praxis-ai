@@ -9,17 +9,18 @@ Encapsulates:
   - Image persistence to S3 and image summary extraction for cross-turn context
 """
 import asyncio
+from collections.abc import AsyncGenerator
 import json
 import logging
-from typing import AsyncGenerator
 
 import asyncpg
 from fastapi import Request
 
-from app.db import save_message, get_conversation_title
+from app.agents.orchestrator import astream_graph_events
+from app.db import attach_message_image_urls, get_conversation_title, save_message
 from app.services.chat import auto_generate_title
 from app.services.memory import store_memories_background
-from app.agents.orchestrator import astream_graph_events
+from app.services.storage import upload_images_to_s3
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +56,26 @@ def _extract_image_summary(full_answer: str, max_length: int = 200) -> str:
     return summary
 
 
+async def _upload_and_attach_images(
+    pool: asyncpg.Pool,
+    conversation_id: str,
+    user_message_id: str | None,
+    images: list[str],
+) -> list[str]:
+    """Upload images to S3 and attach returned URLs to the specific user message row."""
+    try:
+        urls = await upload_images_to_s3(images, conversation_id)
+        if urls and user_message_id:
+            try:
+                await attach_message_image_urls(pool, user_message_id, urls)
+            except Exception as db_exc:
+                logger.warning("[Chat Stream] Could not attach image_urls to user message: %s", db_exc)
+        return urls
+    except Exception as exc:
+        logger.warning("[Chat Stream] S3 image upload failed (continuing without): %s", exc)
+        return []
+
+
 async def stream_chat_response(
     request: Request,
     pool: asyncpg.Pool,
@@ -67,12 +88,13 @@ async def stream_chat_response(
     user_tz: str | None,
     memory_enabled: bool,
     user_profile: dict | None,
+    user_message_id: str | None = None,
 ) -> AsyncGenerator[str, None]:
     """
     Coordinates Server-Sent Events (SSE) streaming for a chat turn.
 
     Lifecycle:
-      1. If images are present, uploads them to S3 for persistence across turns.
+      1. If images are present, kicks off S3 upload concurrently so SSE starts immediately.
       2. Consumes domain events from the multi-agent orchestrator (`astream_graph_events`).
       3. Checks for client TCP disconnects on each event to terminate LLM execution early.
       4. Buffers generated tokens into `full_answer` for message persistence.
@@ -86,32 +108,12 @@ async def stream_chat_response(
     stream_error: bool = False
     executed_route: str = "general"
 
-    # Upload images to S3 in background (non-blocking to stream start)
-    image_urls: list[str] = []
+    # Start S3 image upload concurrently so it never blocks time-to-first-token
+    upload_task: asyncio.Task[list[str]] | None = None
     if images:
-        try:
-            from app.services.storage import upload_images_to_s3
-            image_urls = await upload_images_to_s3(images, conversation_id)
-            if image_urls:
-                try:
-                    await pool.execute(
-                        """
-                        UPDATE messages
-                        SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{image_urls}', $1::jsonb)
-                        WHERE id = (
-                            SELECT id FROM messages
-                            WHERE conversation_id = $2 AND role = 'user'
-                            ORDER BY created_at DESC
-                            LIMIT 1
-                        )
-                        """,
-                        json.dumps(image_urls),
-                        conversation_id,
-                    )
-                except Exception as db_exc:
-                    logger.warning("[Chat Stream] Could not attach image_urls to user message: %s", db_exc)
-        except Exception as exc:
-            logger.warning("[Chat Stream] S3 image upload failed (continuing without): %s", exc)
+        upload_task = _track_background_task(
+            _upload_and_attach_images(pool, conversation_id, user_message_id, images)
+        )
 
     try:
         async for evt in astream_graph_events(
@@ -121,7 +123,6 @@ async def stream_chat_response(
             conversation_id=conversation_id,
             has_documents=has_documents,
             images=images,
-            image_urls=image_urls,
             user_tz=user_tz,
             memory_enabled=memory_enabled,
             user_profile=user_profile,
@@ -157,6 +158,18 @@ async def stream_chat_response(
         # was cancelled due to an aborted client TCP connection.
         final_text = "".join(full_answer)
         saved_cancelled = False
+
+        # Collect S3 image URLs if upload finished (or finishes within a brief grace window)
+        image_urls: list[str] = []
+        if upload_task is not None:
+            try:
+                image_urls = await asyncio.wait_for(asyncio.shield(upload_task), timeout=5.0)
+            except TimeoutError:
+                logger.debug("[Chat Stream] S3 image upload still in progress; continuing persistence.")
+            except asyncio.CancelledError:
+                saved_cancelled = True
+            except Exception as exc:
+                logger.warning("[Chat Stream] Could not collect S3 image URLs: %s", exc)
 
         if final_text:
             # Build assistant message metadata

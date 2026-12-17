@@ -11,16 +11,15 @@ import logging
 from typing import Any, TypedDict
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, StateGraph
 from langsmith import traceable
 
 from app.agents.prompts.vision import VISION_SYSTEM
-from app.config import DEFAULT_MODEL
+from app.agents.streaming import extract_text_chunks
+from app.config import get_settings
+from app.core.llm import get_chat_llm
 
 logger = logging.getLogger(__name__)
-
-_vision_llm = ChatOpenAI(model=DEFAULT_MODEL, temperature=0.2)
 
 
 # ---------------------------------------------------------------------------
@@ -32,19 +31,25 @@ class VisionState(TypedDict):
     images: list[str]
     history: list
     doc_context: str
+    user_context: str
     messages: list[BaseMessage]
     final_answer: str
 
 
-def _prepare_vision_messages(query: str, images: list[str], history: list, doc_context: str = "") -> list[BaseMessage]:
+def _prepare_vision_messages(
+    query: str,
+    images: list[str],
+    history: list,
+    doc_context: str = "",
+    user_context: str = "",
+) -> list[BaseMessage]:
     """
     Construct multimodal message list containing text + base64 image_url content blocks.
-    When doc_context is provided, it is injected into the system prompt so the vision
-    agent can cross-reference images with uploaded documents.
+    When doc_context or user_context is provided, it is injected cleanly into system messages.
     """
     recent_history = list(history[-10:]) if history else []
+    max_images = get_settings().max_images_per_message
 
-    # Build system prompt — inject doc context if available
     system_text = VISION_SYSTEM
     if doc_context:
         system_text += (
@@ -54,14 +59,18 @@ def _prepare_vision_messages(query: str, images: list[str], history: list, doc_c
             f"{doc_context}"
         )
 
+    prefix: list[BaseMessage] = [SystemMessage(content=system_text)]
+    if user_context:
+        prefix.append(SystemMessage(content=user_context))
+
     user_content: list[str | dict[Any, Any]] = []
     text_prompt = query.strip() if query and query.strip() else "Please describe and analyze the provided image(s) in detail."
     user_content.append({"type": "text", "text": text_prompt})
 
-    for img in images[:5]:  # Safety cap at 5 images max
+    for img in images[:max_images]:
         if isinstance(img, str) and img.strip():
             url_val = img.strip()
-            if not url_val.startswith("data:") and not url_val.startswith("http"):
+            if not url_val.startswith(("data:", "http")):
                 url_val = f"data:image/png;base64,{url_val}"
             user_content.append({
                 "type": "image_url",
@@ -69,7 +78,7 @@ def _prepare_vision_messages(query: str, images: list[str], history: list, doc_c
             })
 
     multimodal_user_msg = HumanMessage(content=user_content)
-    return [SystemMessage(content=system_text)] + recent_history + [multimodal_user_msg]
+    return prefix + recent_history + [multimodal_user_msg]
 
 
 # ---------------------------------------------------------------------------
@@ -84,8 +93,9 @@ async def generate_node(state: VisionState) -> dict:
         state.get("images", []),
         state.get("history", []),
         state.get("doc_context", ""),
+        state.get("user_context", ""),
     )
-    response = await _vision_llm.ainvoke(messages)
+    response = await get_chat_llm(temperature=0.2).ainvoke(messages)
     content = response.content if isinstance(response.content, str) else str(response.content)
     return {"messages": messages, "final_answer": content}
 
@@ -111,18 +121,26 @@ _vision_graph = _build_vision_graph()
 # ---------------------------------------------------------------------------
 
 @traceable(name="Vision Agent Stream", run_type="chain")
-async def astream_vision_agent(query: str, images: list[str], history: list, doc_context: str = ""):
+async def astream_vision_agent(
+    query: str,
+    images: list[str],
+    history: list,
+    doc_context: str = "",
+    user_context: str = "",
+):
     """
     Async generator yielding LLM token strings in real-time for SSE.
 
     Args:
         doc_context: Optional pre-fetched document context for cross-modal queries.
+        user_context: Optional user profile, memory, and prior image summary context.
     """
     initial_state: VisionState = {
         "query": query,
         "images": images,
         "history": history,
         "doc_context": doc_context,
+        "user_context": user_context,
         "messages": [],
         "final_answer": "",
     }
@@ -135,15 +153,9 @@ async def astream_vision_agent(query: str, images: list[str], history: list, doc
         if mode == "messages":
             chunk, metadata = payload
             if metadata.get("langgraph_node") == "generate":
-                content = chunk.content
-                if isinstance(content, str) and content:
+                for text in extract_text_chunks(chunk.content):
                     tokens_streamed = True
-                    yield content
-                elif isinstance(content, list):
-                    for block in content:
-                        if isinstance(block, dict) and block.get("type") == "text" and block.get("text"):
-                            tokens_streamed = True
-                            yield block["text"]
+                    yield text
         elif mode == "updates":
             update = payload.get("generate", {})
             if not tokens_streamed and update.get("final_answer"):

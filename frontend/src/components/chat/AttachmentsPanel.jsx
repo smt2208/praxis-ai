@@ -1,5 +1,5 @@
 import React from 'react';
-import { FileText, Image as ImageIcon, X, Loader2, ChevronRight, Paperclip } from 'lucide-react';
+import { FileText, Image as ImageIcon, Loader2, ChevronRight, Paperclip } from 'lucide-react';
 
 /**
  * AttachmentsPanel
@@ -7,15 +7,6 @@ import { FileText, Image as ImageIcon, X, Loader2, ChevronRight, Paperclip } fro
  * Right-side drawer that shows all attachments for the current conversation:
  *  - Ingested documents (persistent across conversation)
  *  - Images that have already been sent in past messages (read-only, historical)
- *
- * Props:
- *   isOpen          {bool}     - Whether the panel is visible
- *   onClose         {fn}       - Close button handler
- *   activeFiles     {object[]} - [{ name: string }] — ingested docs in conv
- *   sentImages      {string[]} - Base64 data URIs from sent messages (read-only)
- *   ingesting       {bool}     - True while a doc is uploading
- *   uploadingFileName {string} - Name of the file being uploaded
- *   onRemoveFile    {fn}       - (index) => void — remove doc pill
  */
 export const AttachmentsPanel = ({
   isOpen,
@@ -24,7 +15,6 @@ export const AttachmentsPanel = ({
   sentImages = [],
   ingesting = false,
   uploadingFileName = '',
-  onRemoveFile,
 }) => {
   const hasContent = activeFiles.length > 0 || sentImages.length > 0 || ingesting;
 
@@ -85,16 +75,6 @@ export const AttachmentsPanel = ({
                   <div key={i} className="attachment-doc-item">
                     <FileText size={14} style={{ color: 'var(--accent-emerald)', flexShrink: 0 }} />
                     <span className="attachment-filename" title={f.name}>{f.name}</span>
-                    {onRemoveFile && (
-                      <button
-                        className="attachment-remove-btn"
-                        onClick={() => onRemoveFile(i)}
-                        title="Remove from context"
-                        aria-label={`Remove ${f.name}`}
-                      >
-                        <X size={11} />
-                      </button>
-                    )}
                   </div>
                 ))}
               </div>

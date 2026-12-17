@@ -14,14 +14,13 @@ Built as a compiled LangGraph iterative research subgraph:
                               ▼
                             [END]
 """
+from functools import lru_cache
 import logging
 import operator
-from datetime import datetime
 from typing import Annotated, TypedDict
 
 from langchain.agents import create_agent
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, StateGraph
 from langsmith import traceable
 
@@ -32,16 +31,27 @@ from app.agents.prompts.research import (
     REPORTER_SYSTEM,
     RESEARCHER_HUMAN,
 )
-from app.agents.tools import arxiv_tool, pubmed_tool, web_search_tool, wikipedia_tool
-from app.config import DEFAULT_MODEL
+from app.agents.streaming import extract_text_chunks
+from app.agents.tools import (
+    arxiv_tool,
+    get_current_time_str,
+    pubmed_tool,
+    web_search_tool,
+    wikipedia_tool,
+)
+from app.config import get_settings
+from app.core.llm import get_chat_llm
 
 logger = logging.getLogger(__name__)
 
-# Capping the deep research loop at 3 iterations balances thorough multi-source
-# investigation (ArXiv, PubMed, Wikipedia, Web) against client & proxy keep-alive timeouts.
-MAX_RESEARCH_ITERATIONS = 3
 
-_llm = ChatOpenAI(model=DEFAULT_MODEL, temperature=0)
+@lru_cache(maxsize=1)
+def _get_research_agent():
+    """Compile and cache the multi-domain tool-calling research agent once."""
+    return create_agent(
+        model=get_chat_llm(temperature=0.0),
+        tools=[arxiv_tool, pubmed_tool, wikipedia_tool, web_search_tool],
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -51,6 +61,8 @@ _llm = ChatOpenAI(model=DEFAULT_MODEL, temperature=0)
 class ResearchState(TypedDict):
     query: str
     history_summary: str
+    user_tz: str | None
+    user_context: str
     research_plan: list[str]
     findings: Annotated[list[str], operator.add]
     iteration: int
@@ -64,7 +76,7 @@ class ResearchState(TypedDict):
 @traceable(name="Research Planner Node", run_type="chain")
 async def planner_node(state: ResearchState) -> dict:
     """Break the query into a numbered research checklist."""
-    current_date = datetime.now().strftime("%A, %B %d, %Y")
+    current_date = get_current_time_str(state.get("user_tz"))
 
     plan_prompt = state["query"]
     if state.get("history_summary"):
@@ -74,7 +86,7 @@ async def planner_node(state: ResearchState) -> dict:
         SystemMessage(content=f"{PLANNER_SYSTEM}\n\nCURRENT SYSTEM DATE: {current_date}"),
         HumanMessage(content=plan_prompt),
     ]
-    response = await _llm.ainvoke(messages)
+    response = await get_chat_llm(temperature=0.0).ainvoke(messages)
     content = response.content if isinstance(response.content, str) else str(response.content)
 
     lines = [line.strip() for line in content.strip().split("\n") if line.strip()]
@@ -92,12 +104,8 @@ async def researcher_node(state: ResearchState) -> dict:
     Pick the next un-researched step and execute it with multi-domain tools.
     Appends findings via the operator.add reducer across iterations.
     """
-    current_date = datetime.now().strftime("%A, %B %d, %Y")
-
-    research_agent = create_agent(
-        model=_llm,
-        tools=[arxiv_tool, pubmed_tool, wikipedia_tool, web_search_tool],
-    )
+    current_date = get_current_time_str(state.get("user_tz"))
+    research_agent = _get_research_agent()
 
     plan = state["research_plan"] or [state["query"]]
     iteration = state["iteration"]
@@ -131,11 +139,15 @@ async def researcher_node(state: ResearchState) -> dict:
 async def reporter_node(state: ResearchState) -> dict:
     """Synthesize findings across all research iterations into a cohesive report."""
     findings_text = "\n\n".join(state.get("findings", []))
-    messages = [
-        SystemMessage(content=REPORTER_SYSTEM),
-        HumanMessage(content=REPORTER_HUMAN.format(query=state["query"], findings_text=findings_text)),
-    ]
-    response = await _llm.ainvoke(messages)
+    system_prompt = REPORTER_SYSTEM.replace("{query}", state["query"])
+    messages = [SystemMessage(content=system_prompt)]
+    if state.get("user_context"):
+        messages.append(SystemMessage(content=state["user_context"]))
+    messages.append(
+        HumanMessage(content=REPORTER_HUMAN.format(query=state["query"], findings_text=findings_text))
+    )
+
+    response = await get_chat_llm(temperature=0.0).ainvoke(messages)
     content = response.content if isinstance(response.content, str) else str(response.content)
     return {"final_report": content}
 
@@ -144,10 +156,8 @@ def _should_continue_research(state: ResearchState) -> str:
     """Determine whether to research the next checklist item or synthesize the final report."""
     plan = state.get("research_plan", [])
     iteration = state.get("iteration", 0)
-    total_steps = min(len(plan), MAX_RESEARCH_ITERATIONS)
-    if iteration < total_steps:
-        return "researcher"
-    return "reporter"
+    total_steps = min(len(plan), get_settings().max_research_iterations)
+    return "researcher" if iteration < total_steps else "reporter"
 
 
 # ---------------------------------------------------------------------------
@@ -185,7 +195,12 @@ _research_graph = _build_research_graph()
 # ---------------------------------------------------------------------------
 
 @traceable(name="Research Team Stream", run_type="chain")
-async def astream_research_team(query: str, history: list | None = None):
+async def astream_research_team(
+    query: str,
+    history: list | None = None,
+    user_tz: str | None = None,
+    user_context: str = "",
+):
     """
     Async generator yielding step-by-step progress then streaming report tokens.
     Streams from the compiled LangGraph research subgraph.
@@ -195,6 +210,8 @@ async def astream_research_team(query: str, history: list | None = None):
     initial_state: ResearchState = {
         "query": query,
         "history_summary": history_summary,
+        "user_tz": user_tz,
+        "user_context": user_context,
         "research_plan": [],
         "findings": [],
         "iteration": 0,
@@ -228,12 +245,6 @@ async def astream_research_team(query: str, history: list | None = None):
                     synthesizing_started = True
                     yield {"type": "status", "message": "Synthesizing..."}
 
-                content = chunk.content
-                if isinstance(content, str) and content:
+                for text in extract_text_chunks(chunk.content):
                     tokens_streamed = True
-                    yield {"type": "token", "content": content}
-                elif isinstance(content, list):
-                    for block in content:
-                        if isinstance(block, dict) and block.get("type") == "text" and block.get("text"):
-                            tokens_streamed = True
-                            yield {"type": "token", "content": block["text"]}
+                    yield {"type": "token", "content": text}

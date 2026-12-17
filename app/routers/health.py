@@ -3,16 +3,13 @@ app/routers/health.py
 
 System health and readiness probes for load balancers and orchestrators.
 """
-import asyncio
 import asyncpg
 from fastapi import APIRouter, Depends, Response, status
-from qdrant_client import QdrantClient
 
-from app.config import get_settings
-from app.schemas import HealthResponse
 from app.core.dependencies import get_pool
+from app.schemas import HealthResponse
+from app.services.vector_store import check_qdrant_health
 
-settings = get_settings()
 router = APIRouter(tags=["System"])
 
 
@@ -29,13 +26,8 @@ async def health_check(response: Response, pool: asyncpg.Pool = Depends(get_pool
     except Exception as e:
         db_status = f"error: {e}"
 
-    # Check Qdrant
-    try:
-        client = QdrantClient(url=settings.qdrant_url, api_key=settings.qdrant_api_key or None)
-        await asyncio.to_thread(client.get_collections)
-        qdrant_status = "ok"
-    except Exception as e:
-        qdrant_status = f"error: {e}"
+    # Check Qdrant using the shared singleton client
+    qdrant_status = await check_qdrant_health()
 
     overall = "healthy" if db_status == "ok" and qdrant_status == "ok" else "degraded"
     if overall != "healthy":

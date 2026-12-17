@@ -22,20 +22,14 @@ import socket
 from urllib.parse import urlparse, urljoin
 
 import httpx
-from pydantic import SecretStr
-from langsmith import traceable
-from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_core.documents import Document
-from langchain_openai import OpenAIEmbeddings
-from langchain_qdrant import QdrantVectorStore, RetrievalMode, FastEmbedSparse
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+from langsmith import traceable
 
 from app.config import get_settings
+from app.services.vector_store import upsert_documents
 
 logger = logging.getLogger(__name__)
-
-settings = get_settings()
-
-MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
 
 
 def _validate_safe_url(url: str) -> None:
@@ -102,9 +96,10 @@ async def download_file(url: str) -> Path:
                         raise ValueError(f"Unsupported content type: {content_type}")
 
                     downloaded = 0
+                    max_download_bytes = get_settings().max_download_bytes
                     async for chunk in response.aiter_bytes():
                         downloaded += len(chunk)
-                        if downloaded > MAX_DOWNLOAD_BYTES:
+                        if downloaded > max_download_bytes:
                             raise ValueError("Remote file is too large to ingest safely.")
                         tmp.write(chunk)
                     break
@@ -171,7 +166,7 @@ def _try_fast_local_extract(file_path: Path) -> list[str] | None:
 
 def _llamaparse_extract(file_path: Path) -> list[str]:
     """Use LlamaParse with fast_mode=True to extract text from complex or scanned docs."""
-    api_key = (settings.llama_cloud_api_key or "").strip()
+    api_key = (get_settings().llama_cloud_api_key or "").strip()
     if not api_key or api_key.startswith("llx-...") or len(api_key) < 10:
         logger.warning("[ingestion] LLAMA_CLOUD_API_KEY is not configured or is a placeholder.")
         return []
@@ -234,9 +229,10 @@ def parse_document(file_path: Path) -> list[str]:
 @traceable(name="Chunk Texts", run_type="chain")
 def chunk_texts(pages: list[str], source: str, user_id: str, conversation_id: str) -> list[Document]:
     """Split page texts into overlapping chunks with per-conversation metadata."""
+    settings = get_settings()
     splitter = RecursiveCharacterTextSplitter(
-        chunk_size=800,
-        chunk_overlap=100,
+        chunk_size=settings.rag_chunk_size,
+        chunk_overlap=settings.rag_chunk_overlap,
         separators=["\n\n", "\n", ". ", " ", ""],
     )
     all_docs = []
@@ -254,23 +250,8 @@ def chunk_texts(pages: list[str], source: str, user_id: str, conversation_id: st
 
 @traceable(name="Store Vector Documents", run_type="retriever")
 def store_documents(docs: list[Document], collection_name: str) -> int:
-    """Generate hybrid embeddings and upsert into Qdrant. Returns count stored."""
-    QdrantVectorStore.from_documents(
-        documents=docs,
-        embedding=OpenAIEmbeddings(
-            model="text-embedding-3-small",
-            api_key=SecretStr(settings.openai_api_key),
-        ),
-        sparse_embedding=FastEmbedSparse(model_name="Qdrant/bm25"),
-        collection_name=collection_name,
-        url=settings.qdrant_url,
-        api_key=settings.qdrant_api_key or None,
-        retrieval_mode=RetrievalMode.HYBRID,
-        vector_name="dense",
-        sparse_vector_name="sparse",
-        force_recreate=False,
-    )
-    return len(docs)
+    """Generate hybrid embeddings using cached models and upsert into Qdrant."""
+    return upsert_documents(docs, collection_name=collection_name)
 
 
 # --- Main pipeline entrypoint -----------------------------------------
@@ -287,7 +268,7 @@ async def ingest_document(
     Every chunk is tagged with user_id, conversation_id, and original_filename for clean citations.
     Returns the number of chunks stored.
     """
-    target_collection = settings.qdrant_collection_name
+    target_collection = get_settings().qdrant_collection_name
 
     is_remote = source_url.startswith("http://") or source_url.startswith("https://")
     if is_remote:

@@ -36,7 +36,7 @@ export function useFileUpload({ ensureActiveConversation, setError, onRefreshCon
       if (msg.includes('409') || msg.toLowerCase().includes('already been uploaded')) {
         setError(`'${file.name}' is already in this conversation. Try a different conversation or rename the file.`);
       } else if (msg.includes('413') || msg.toLowerCase().includes('too large')) {
-        setError('File is too large. Please upload a smaller document (max ~10 MB).');
+        setError('File is too large. Please upload a smaller document (max 20 MB).');
       } else if (msg.includes('422') || msg.toLowerCase().includes('readable text')) {
         setError(msg.length < 180 ? msg : 'The server could not extract readable text from this file. Try a text-based PDF or DOCX.');
       } else if (msg.includes('500')) {
@@ -51,10 +51,6 @@ export function useFileUpload({ ensureActiveConversation, setError, onRefreshCon
     }
   };
 
-  const removeFile = (index) => {
-    setActiveFiles((prev) => prev.filter((_, i) => i !== index));
-  };
-
   return {
     ingesting,
     uploadingFileName,
@@ -62,6 +58,5 @@ export function useFileUpload({ ensureActiveConversation, setError, onRefreshCon
     setActiveFiles,
     fileInputRef,
     handleQuickFileSelect,
-    removeFile,
   };
 }
