@@ -17,13 +17,11 @@ export function useFileUpload({ ensureActiveConversation, setError, onRefreshCon
   const [uploadingFileName, setUploadingFileName] = useState(null);
   const [activeFiles, setActiveFiles] = useState([]);
   const fileInputRef = useRef(null);
-  const isUploadingRef = useRef(false);
 
   const handleQuickFileSelect = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
 
-    isUploadingRef.current = true;
     setIngesting(true);
     setUploadingFileName(file.name);
     setError(null);
@@ -47,7 +45,6 @@ export function useFileUpload({ ensureActiveConversation, setError, onRefreshCon
         setError(msg || 'File upload failed. Please check the file and try again.');
       }
     } finally {
-      isUploadingRef.current = false;
       setIngesting(false);
       setUploadingFileName(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -60,7 +57,6 @@ export function useFileUpload({ ensureActiveConversation, setError, onRefreshCon
     activeFiles,
     setActiveFiles,
     fileInputRef,
-    isUploadingRef,
     handleQuickFileSelect,
   };
 }

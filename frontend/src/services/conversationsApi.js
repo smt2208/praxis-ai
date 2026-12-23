@@ -22,11 +22,6 @@ export const conversationsApi = {
       method: 'GET',
     }),
 
-  getActiveRun: (conversationId) =>
-    request(`/api/v1/conversations/${conversationId}/active-run`, {
-      method: 'GET',
-    }),
-
   deleteConversation: (conversationId) =>
     request(`/api/v1/conversations/${conversationId}`, {
       method: 'DELETE',

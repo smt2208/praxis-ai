@@ -140,131 +140,44 @@ export async function request(endpoint, options = {}) {
 }
 
 /**
- * Parse a Server-Sent Events (SSE) ReadableStream with `\r\n` normalization,
- * sequence (`id:`) tracking, heartbeat watchdog timeout, and EOF completeness detection.
+ * Parse a Server-Sent Events (SSE) ReadableStream and dispatch typed callbacks.
  */
-export async function parseSSEStream(
-  body,
-  {
-    onEvent,
-    onAgentStart,
-    onToken,
-    onDone,
-    onError,
-    inactivityTimeoutMs = 25000,
-  } = {}
-) {
+export async function parseSSEStream(body, { onAgentStart, onToken, onDone, onError } = {}) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
-  let completed = false;
-  let hadError = false;
-  let lastSeq = 0;
-  let runId = null;
-  let watchdogTimer = null;
 
-  const clearWatchdog = () => {
-    if (watchdogTimer) {
-      clearTimeout(watchdogTimer);
-      watchdogTimer = null;
-    }
-  };
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
 
-  const readWithWatchdog = () =>
-    new Promise((resolve, reject) => {
-      clearWatchdog();
-      watchdogTimer = setTimeout(() => {
-        reader.cancel().catch(() => {});
-        reject(new Error('Stream connection timed out. Attempting to reconnect...'));
-      }, inactivityTimeoutMs);
+    buffer += decoder.decode(value, { stream: true });
+    const parts = buffer.split('\n\n');
+    buffer = parts.pop() || '';
 
-      reader.read().then(
-        (res) => {
-          clearWatchdog();
-          resolve(res);
-        },
-        (err) => {
-          clearWatchdog();
-          reject(err);
-        }
-      );
-    });
+    for (const part of parts) {
+      if (!part.trim()) continue;
+      const lines = part.split('\n');
+      let eventType = 'message';
+      let dataStr = '';
 
-  const dispatchFrame = (rawFrame) => {
-    const trimmed = rawFrame.trim();
-    if (!trimmed) return;
+      for (const line of lines) {
+        if (line.startsWith('event:')) eventType = line.slice(6).trim();
+        else if (line.startsWith('data:')) dataStr += line.slice(5).trim();
+      }
 
-    const lines = rawFrame.split('\n');
-    let eventType = 'message';
-    let seq = null;
-    const dataLines = [];
-
-    for (const line of lines) {
-      if (line.startsWith(':')) continue; // SSE comment
-      if (line.startsWith('id:')) {
-        const parsedId = parseInt(line.slice(3).trim(), 10);
-        if (!Number.isNaN(parsedId)) seq = parsedId;
-      } else if (line.startsWith('event:')) {
-        eventType = line.slice(6).trim();
-      } else if (line.startsWith('data:')) {
-        dataLines.push(line.slice(5).trimStart());
+      if (!dataStr) continue;
+      try {
+        const data = JSON.parse(dataStr);
+        if (eventType === 'agent_start' && onAgentStart) onAgentStart(data);
+        else if (eventType === 'token' && onToken) onToken(data);
+        else if (eventType === 'done' && onDone) onDone(data);
+        else if (eventType === 'error' && onError) onError(data);
+      } catch {
+        // Ignore malformed SSE JSON payload
       }
     }
-
-    if (dataLines.length === 0) return;
-    const dataStr = dataLines.join('\n');
-
-    let data;
-    try {
-      data = JSON.parse(dataStr);
-    } catch {
-      return;
-    }
-
-    if (seq !== null && seq > lastSeq) lastSeq = seq;
-    else if (typeof data?.seq === 'number' && data.seq > lastSeq) lastSeq = data.seq;
-
-    if (data?.run_id) runId = data.run_id;
-
-    if (eventType === 'heartbeat') return;
-    if (eventType === 'run.completed' || eventType === 'done') completed = true;
-    if (eventType === 'error') hadError = true;
-
-    if (onEvent) onEvent({ seq: seq ?? data?.seq ?? null, event: eventType, data });
-
-    // Backward-compatible named callbacks
-    if (eventType === 'agent_start' && onAgentStart) onAgentStart(data);
-    else if ((eventType === 'token' || eventType === 'text.delta') && onToken) onToken(data);
-    else if ((eventType === 'done' || eventType === 'run.completed') && onDone) onDone(data);
-    else if (eventType === 'error' && onError) onError(data);
-  };
-
-  try {
-    while (true) {
-      const { value, done } = await readWithWatchdog();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n');
-      const parts = buffer.split('\n\n');
-      buffer = parts.pop() || '';
-
-      for (const part of parts) {
-        dispatchFrame(part);
-      }
-    }
-
-    // Flush trailing bytes from TextDecoder & final buffered frame
-    buffer += decoder.decode().replace(/\r\n/g, '\n');
-    if (buffer.trim()) {
-      for (const part of buffer.split('\n\n')) {
-        dispatchFrame(part);
-      }
-    }
-  } finally {
-    clearWatchdog();
   }
-
-  return { completed, hadError, lastSeq, runId };
 }
 
 /**

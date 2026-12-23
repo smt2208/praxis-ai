@@ -6,7 +6,6 @@ Uses a declarative StateGraph to coordinate the CEO router and specialized agent
 streaming real-time Server-Sent Events (SSE) via LangGraph's custom streaming mode.
 """
 import asyncio
-from collections.abc import Hashable
 import logging
 from typing import TypedDict
 
@@ -24,7 +23,6 @@ from app.agents.context import (
 from app.agents.prompts.orchestrator import FOLLOW_UP_SYSTEM
 from app.agents.router import RouteDecision, resolve_route
 from app.agents.streaming import extract_text_chunks
-from app.agents.supervisor import run_supervisor_turn
 from app.agents.teams.general import astream_general_agent
 from app.agents.teams.knowledge import astream_knowledge_team
 from app.agents.teams.research import astream_research_team
@@ -32,7 +30,6 @@ from app.agents.teams.vision import astream_vision_agent
 from app.agents.tools.retriever import build_hybrid_retriever
 from app.agents.types import AgentRoute
 from app.core.llm import get_chat_llm
-from app.core.stream_context import StreamEmitter, bind_stream_emitter, reset_stream_emitter
 from app.services.memory import retrieve_memories
 
 logger = logging.getLogger(__name__)
@@ -276,13 +273,7 @@ async def research_team_node(state: OrchestratorState) -> dict:
     return {"final_answer": "".join(tokens)}
 
 
-_ROUTE_NODE_MAP: dict[Hashable, str] = {
-    AgentRoute.KNOWLEDGE.value: AgentRoute.KNOWLEDGE.value,
-    AgentRoute.RESEARCH.value: AgentRoute.RESEARCH.value,
-    AgentRoute.GENERAL.value: AgentRoute.GENERAL.value,
-    AgentRoute.VISION.value: AgentRoute.VISION.value,
-    AgentRoute.FOLLOW_UP.value: AgentRoute.FOLLOW_UP.value,
-}
+_ROUTE_NODE_MAP: dict[str, str] = {route.value: route.value for route in AgentRoute}
 
 
 def _build_orchestrator_graph():
@@ -373,53 +364,3 @@ async def astream_graph_events(
             yield evt
 
     yield {"event": "done", "data": {"route": executed_route}}
-
-
-@traceable(name="Orchestrator Unified Turn", run_type="chain")
-async def run_orchestrator_turn(
-    *,
-    emitter: StreamEmitter,
-    query: str,
-    history: list[dict],
-    user_id: str,
-    conversation_id: str,
-    has_documents: bool,
-    images: list[str] | None = None,
-    user_tz: str | None = None,
-    memory_enabled: bool = True,
-    user_profile: dict | None = None,
-) -> str:
-    """
-    Primary v2 orchestrator entrypoint used by `chat_stream.py`.
-    Binds `emitter` into ContextVar, gathers profile/memory/image context,
-    executes the Unified Multimodal Supervisor, and emits `run.completed`.
-    """
-    token = bind_stream_emitter(emitter)
-    try:
-        messages = _history_to_messages(history)
-        image_history = _extract_image_summaries_from_history(history)
-        memory_context = (await asyncio.to_thread(retrieve_memories, user_id, query)) if memory_enabled else ""
-        profile_context = build_user_profile_context(user_profile)
-        user_context = "\n\n".join(filter(None, [profile_context, memory_context, image_history]))
-
-        executed_route = await run_supervisor_turn(
-            query=query,
-            history=messages,
-            user_id=user_id,
-            conversation_id=conversation_id,
-            has_documents=has_documents,
-            images=images or [],
-            user_tz=user_tz,
-            user_context=user_context,
-        )
-        emitter.route = executed_route
-        emitter.emit(
-            "run.completed",
-            {
-                "route": executed_route,
-                "duration_ms": emitter.elapsed_ms,
-            },
-        )
-        return executed_route
-    finally:
-        reset_stream_emitter(token)

@@ -18,11 +18,10 @@ The subgraph:
 
 Exposed as a single unified `web_search_tool` to downstream teams and agents.
 """
+from collections.abc import Awaitable, Callable
 import logging
 import re
-from collections.abc import Awaitable, Callable
 from typing import TypedDict
-from urllib.parse import urlparse
 
 from langchain_core.messages import SystemMessage
 from langchain_core.tools import StructuredTool
@@ -33,7 +32,6 @@ from pydantic import BaseModel, Field
 from app.config import get_settings
 from app.core.http_client import get_http_client
 from app.core.llm import get_fast_llm
-from app.core.stream_context import emit_stream_event
 
 logger = logging.getLogger(__name__)
 
@@ -329,10 +327,6 @@ async def router_node(state: WebSearchState) -> dict:
     fallbacks = [p for p in available_keys if p != chosen]
 
     logger.info("[WebSearch Router] Selected '%s' (fallbacks: %s) for query: '%s'", chosen, fallbacks, state["query"])
-    emit_stream_event(
-        "tool.progress",
-        {"tool": "web_search", "message": f"Selected {chosen.capitalize()} search engine"},
-    )
     return {
         "preferred_provider": chosen,
         "active_provider": chosen,
@@ -346,7 +340,7 @@ async def search_node(state: WebSearchState) -> dict:
     configured = _get_configured_providers()
     active = state.get("active_provider", "none")
     fallbacks = list(state.get("fallback_providers", []))
-    providers_to_try = [active, *fallbacks] if active != "none" else []
+    providers_to_try = [active] + fallbacks if active != "none" else []
 
     all_results: list[SearchResultItem] = []
     used_provider = "none"
@@ -359,47 +353,15 @@ async def search_node(state: WebSearchState) -> dict:
         _setting_attr, handler = entry
         try:
             logger.info("[WebSearch] Invoking provider '%s' for query: '%s'", provider, state["query"])
-            emit_stream_event(
-                "tool.progress",
-                {
-                    "tool": "web_search",
-                    "message": f"Querying {provider.capitalize()} for '{state['query'][:80]}'",
-                },
-            )
             items = await handler(state["query"], api_key)
             if items:
                 all_results = items
                 used_provider = provider
-                sources = [
-                    {
-                        "title": item.get("title") or urlparse(item["url"]).netloc,
-                        "url": item["url"],
-                        "domain": urlparse(item["url"]).netloc.removeprefix("www."),
-                    }
-                    for item in items[:6]
-                    if item.get("url")
-                ]
-                emit_stream_event(
-                    "tool.progress",
-                    {
-                        "tool": "web_search",
-                        "message": f"Found {len(items)} results via {provider.capitalize()}",
-                        "sources": sources,
-                    },
-                )
                 break
             else:
                 logger.warning("[WebSearch] Provider '%s' returned 0 results for '%s'. Trying next.", provider, state["query"])
-                emit_stream_event(
-                    "tool.progress",
-                    {"tool": "web_search", "message": f"{provider.capitalize()} returned 0 results, trying fallback..."},
-                )
         except Exception as exc:
             logger.warning("[WebSearch] Provider '%s' failed: %s. Trying next provider.", provider, exc)
-            emit_stream_event(
-                "tool.progress",
-                {"tool": "web_search", "message": f"{provider.capitalize()} unavailable, trying fallback..."},
-            )
 
     return {"results": all_results, "active_provider": used_provider}
 

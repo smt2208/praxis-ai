@@ -18,8 +18,7 @@ import logging
 import re
 from typing import TypedDict
 
-from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
-from langchain_core.tools import StructuredTool
+from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.graph import END, START, StateGraph
 from langsmith import traceable
 from pydantic import BaseModel
@@ -35,7 +34,6 @@ from app.agents.streaming import extract_text_chunks
 from app.agents.tools import build_hybrid_retriever, web_search_tool
 from app.agents.tools.retriever import is_global_query
 from app.core.llm import get_chat_llm, get_fast_llm, get_structured_llm
-from app.core.stream_context import emit_stream_event
 
 logger = logging.getLogger(__name__)
 
@@ -135,7 +133,7 @@ async def _expand_queries(query: str) -> list[str]:
         found = re.findall(r'"([^"]+)"', text)
         queries = [q.strip() for q in found if q.strip()]
         if len(queries) >= 2:
-            return [query, *queries[:2]]
+            return [query] + queries[:2]
     except Exception as exc:
         logger.debug("[KnowledgeTeam] Query expansion failed (using original): %s", exc)
     return [query]
@@ -175,8 +173,6 @@ def rrf_merge(result_sets: list[str], k: int = 60) -> str:
 async def rewrite_node(state: KnowledgeTeamState) -> dict:
     """Decontextualize query against chat history."""
     standalone = await rewrite_query(state["query"], state.get("history_summary", ""))
-    if standalone != state["query"]:
-        emit_stream_event("tool.progress", {"tool": "knowledge_search", "message": f"Refined query: '{standalone[:80]}'"})
     return {"rewritten_query": standalone}
 
 
@@ -192,14 +188,9 @@ async def retrieve_node(state: KnowledgeTeamState) -> dict:
     if is_global_query(state["query"]) or is_global_query(standalone_query):
         expanded_queries = [standalone_query]
         logger.info("[KnowledgeTeam] Global-intent query detected; skipping query expansion.")
-        emit_stream_event("tool.progress", {"tool": "knowledge_search", "message": "Scanning full document context..."})
     else:
         expanded_queries = await _expand_queries(standalone_query)
         logger.info("[KnowledgeTeam] Expanded to %d queries: %s", len(expanded_queries), expanded_queries)
-        emit_stream_event(
-            "tool.progress",
-            {"tool": "knowledge_search", "message": f"Searching hybrid index ({len(expanded_queries)} query variants)..."},
-        )
 
     rag_tool = build_hybrid_retriever(
         user_id=state["user_id"],
@@ -228,17 +219,6 @@ async def evaluate_node(state: KnowledgeTeamState) -> dict:
     standalone_query = state.get("rewritten_query") or state["query"]
     rag_results = state.get("rag_results", "")
     is_sufficient = await evaluate_doc_context(standalone_query, rag_results)
-    emit_stream_event(
-        "tool.progress",
-        {
-            "tool": "knowledge_search",
-            "message": (
-                "Verified document context sufficiency"
-                if is_sufficient
-                else "Document context incomplete — supplementing with web search..."
-            ),
-        },
-    )
     return {"is_sufficient": is_sufficient}
 
 
@@ -262,7 +242,7 @@ async def synthesize_node(state: KnowledgeTeamState) -> dict:
         rag_results=state.get("rag_results", ""),
         web_results=state.get("web_results") or "None required (internal document context was complete).",
     )
-    messages: list[BaseMessage] = [SystemMessage(content=SYNTHESIZER_SYSTEM)]
+    messages = [SystemMessage(content=SYNTHESIZER_SYSTEM)]
     if state.get("user_context"):
         messages.append(SystemMessage(content=state["user_context"]))
     messages.append(HumanMessage(content=human_content))
@@ -378,59 +358,3 @@ async def astream_knowledge_team(
                 for text in extract_text_chunks(chunk.content):
                     tokens_streamed = True
                     yield {"type": "token", "content": text}
-
-
-def build_knowledge_search_tool(
-    user_id: str,
-    conversation_id: str,
-    history: list | None = None,
-) -> StructuredTool:
-    """
-    Expose the full CRAG pipeline (rewrite -> hybrid Qdrant + RRF -> evaluate -> optional web fallback)
-    as a composable LangChain tool for the Unified Supervisor Agent.
-    """
-    history_summary = format_history(history) if history else ""
-
-    async def _run_crag_search(query: str) -> str:
-        state: KnowledgeTeamState = {
-            "query": query,
-            "user_id": user_id,
-            "conversation_id": conversation_id,
-            "history_summary": history_summary,
-            "user_context": "",
-            "rewritten_query": "",
-            "expanded_queries": [],
-            "rag_results": "",
-            "is_sufficient": True,
-            "web_results": "",
-            "final_answer": "",
-        }
-        rewritten = await rewrite_node(state)
-        state["rewritten_query"] = rewritten["rewritten_query"]
-
-        retrieved = await retrieve_node(state)
-        state["expanded_queries"] = retrieved["expanded_queries"]
-        state["rag_results"] = retrieved["rag_results"]
-
-        evaluated = await evaluate_node(state)
-        state["is_sufficient"] = evaluated["is_sufficient"]
-
-        web_section = ""
-        if not state["is_sufficient"]:
-            web_out = await web_fallback_node(state)
-            web_section = web_out.get("web_results", "")
-
-        rag_text = state["rag_results"] or "No relevant excerpts found in uploaded documents."
-        if web_section:
-            return f"--- UPLOADED DOCUMENTS ---\n{rag_text}\n\n--- SUPPLEMENTARY WEB CONTEXT ---\n{web_section}"
-        return rag_text
-
-    return StructuredTool.from_function(
-        coroutine=_run_crag_search,
-        name="knowledge_search",
-        description=(
-            "Search the user's private uploaded documents in this conversation using Corrective RAG "
-            "(query rewriting, multi-query hybrid vector + BM25 search, and relevance grading). "
-            "Use this whenever the question references uploaded PDFs, DOCX, PPTX, TXT, or Markdown files."
-        ),
-    )

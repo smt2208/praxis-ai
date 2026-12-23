@@ -15,4 +15,3 @@ class AgentRoute(StrEnum):
     RESEARCH = "research_team"
     FOLLOW_UP = "follow_up"
     GENERAL = "general"
-    SUPERVISOR = "supervisor"

@@ -6,7 +6,7 @@ Structured into logical domains: Server, Database, AI Providers, RAG, Auth, Emai
 """
 from functools import lru_cache
 
-from pydantic import AliasChoices, Field
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Global Model Identifiers (kept as module-level defaults for backwards compatibility;
@@ -81,14 +81,8 @@ class Settings(BaseSettings):
     # ── AWS S3 (Image Persistence) ───────────────────────────────────────────
     aws_access_key_id: str = ""
     aws_secret_access_key: str = ""
-    aws_s3_bucket: str = Field(
-        default="",
-        validation_alias=AliasChoices("AWS_S3_BUCKET", "S3_BUCKET_NAME"),
-    )
-    aws_s3_region: str = Field(
-        default="ap-south-1",
-        validation_alias=AliasChoices("AWS_S3_REGION", "AWS_REGION_NAME"),
-    )
+    aws_s3_bucket: str = ""
+    aws_s3_region: str = "ap-south-1"
 
     # ── Observability & Tracing (LangSmith) ────────────────────────────────────
     langchain_tracing_v2: str = "false"
