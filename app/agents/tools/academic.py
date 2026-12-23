@@ -10,6 +10,7 @@ from langchain_community.utilities.arxiv import ArxivAPIWrapper
 from langchain_core.tools import StructuredTool
 
 from app.core.http_client import get_http_client
+from app.core.stream_context import emit_stream_event
 
 # ---------------------------------------------------------------------------
 # ArXiv Tool (LangChain Official Community Integration)
@@ -51,12 +52,22 @@ async def _search_pubmed_async(query: str) -> str:
         sum_data = sum_resp.json().get("result", {})
 
         results = []
+        sources = []
         for pmid in id_list:
             item = sum_data.get(pmid, {})
             title = item.get("title", "No title")
             pubdate = item.get("pubdate", "")
             authors = ", ".join(a.get("name", "") for a in item.get("authors", [])[:3])
             results.append(f"Title: {title}\nPMID: {pmid}\nDate: {pubdate}\nAuthors: {authors}")
+            sources.append({
+                "title": title,
+                "url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
+                "domain": "pubmed.ncbi.nlm.nih.gov",
+            })
+        emit_stream_event(
+            "tool.progress",
+            {"tool": "pubmed_search", "message": f"Found {len(sources)} PubMed articles", "sources": sources},
+        )
         return "\n\n---\n\n".join(results)
     except Exception as e:
         return f"PubMed search failed: {e}"

@@ -20,7 +20,8 @@ from app.db import (
 )
 from app.middleware.rate_limit import limiter
 from app.schemas import ChatRequest
-from app.services.chat_stream import stream_chat_response
+from app.services.chat_stream import stream_chat_response, stream_from_emitter
+from app.services.run_registry import get_run
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +103,32 @@ async def chat_stream(
             # Maintain persistent HTTP connection for the duration of the stream
             "Connection": "keep-alive",
             # Disables response buffering in Nginx and Cloudflare so SSE chunks stream immediately
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.get("/chat/runs/{run_id}/stream")
+async def resume_chat_run_stream(
+    run_id: str,
+    request: Request,
+    after_seq: int = 0,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Replay missed events (`seq > after_seq`) and tail live events for an active or
+    recently finished chat run belonging to the authenticated user.
+    """
+    emitter = get_run(run_id, current_user["id"])
+    if emitter is None:
+        raise HTTPException(status_code=404, detail="Active stream run not found.")
+
+    return StreamingResponse(
+        stream_from_emitter(request, emitter, after_seq=after_seq, agent_task=None),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
             "X-Accel-Buffering": "no",
         },
     )

@@ -28,6 +28,7 @@ from app.schemas import (
     MessageResponse,
 )
 from app.services.conversations import delete_conversation_with_assets
+from app.services.run_registry import get_active_run_for_conversation
 
 router = APIRouter(prefix="/api/v1/conversations", tags=["Conversations"])
 
@@ -80,15 +81,33 @@ async def get_messages(
     for r in rows:
         meta = r.get("metadata") or {}
         imgs = meta.get("image_urls") or []
+        blocks = meta.get("blocks") or []
         result.append(
             MessageResponse(
                 role=r["role"],
                 content=r["content"],
                 images=imgs,
+                blocks=blocks,
                 metadata=meta,
             )
         )
     return result
+
+
+@router.get("/{conversation_id}/active-run")
+async def get_active_run(
+    conversation_id: str,
+    pool: asyncpg.Pool = Depends(get_pool),
+    current_user: dict = Depends(get_current_user),
+):
+    """Return active streaming run metadata if a response is currently generating for this thread."""
+    owns = await verify_conversation_ownership(pool, conversation_id, current_user["id"])
+    if not owns:
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    emitter = get_active_run_for_conversation(conversation_id, current_user["id"])
+    if emitter is None:
+        return {"active": False, "run_id": None, "last_seq": 0}
+    return {"active": True, "run_id": emitter.run_id, "last_seq": emitter.seq}
 
 
 @router.get("/{conversation_id}/documents", response_model=list[str])

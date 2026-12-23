@@ -3,29 +3,37 @@ app/services/chat_stream.py
 
 SSE streaming coordination service.
 Encapsulates:
-  - Wire protocol formatting (Server-Sent Events)
-  - Async stream consumption from the multi-agent orchestrator
-  - Message persistence and background post-processing triggers
-  - Image persistence to S3 and image summary extraction for cross-turn context
+  - Sequenced W3C Server-Sent Events wire protocol (`id:`, `event:`, `data:`)
+  - Concurrent agent execution + 10s heartbeat multiplexer + 250ms disconnect detection
+  - Mid-stream reconnection via `stream_from_emitter(request, emitter, after_seq)`
+  - Shielded message + ordered `blocks[]` persistence and background post-processing
 """
+from __future__ import annotations
+
 import asyncio
-from collections.abc import AsyncGenerator
 import json
 import logging
+import time
+from collections.abc import AsyncGenerator
 
 import asyncpg
 from fastapi import Request
 
-from app.agents.orchestrator import astream_graph_events
+from app.agents.orchestrator import run_orchestrator_turn
+from app.core.stream_context import StreamEmitter
 from app.db import attach_message_image_urls, get_conversation_title, save_message
 from app.services.chat import auto_generate_title
 from app.services.memory import store_memories_background
+from app.services.run_registry import create_run
 from app.services.storage import upload_images_to_s3
 
 logger = logging.getLogger(__name__)
 
 # Strong reference set to prevent background tasks from being garbage-collected mid-execution (RUF006)
 _background_tasks: set[asyncio.Task] = set()
+
+_HEARTBEAT_INTERVAL_SECONDS = 10.0
+_POLL_TIMEOUT_SECONDS = 0.25
 
 
 def _track_background_task(coro) -> asyncio.Task:
@@ -36,9 +44,10 @@ def _track_background_task(coro) -> asyncio.Task:
     return task
 
 
-def format_sse(event: str, data: dict) -> str:
+def format_sse(event: str, data: dict, seq: int | None = None) -> str:
     """Format an event and JSON payload according to the W3C SSE standard."""
-    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+    prefix = f"id: {seq}\n" if seq is not None else ""
+    return f"{prefix}event: {event}\ndata: {json.dumps(data)}\n\n"
 
 
 def _extract_image_summary(full_answer: str, max_length: int = 200) -> str:
@@ -48,7 +57,6 @@ def _extract_image_summary(full_answer: str, max_length: int = 200) -> str:
     """
     if not full_answer:
         return ""
-    # Take the first paragraph or max_length chars, whichever is shorter
     first_para = full_answer.split("\n\n")[0].strip()
     summary = first_para[:max_length]
     if len(first_para) > max_length:
@@ -76,6 +84,144 @@ async def _upload_and_attach_images(
         return []
 
 
+async def stream_from_emitter(
+    request: Request,
+    emitter: StreamEmitter,
+    *,
+    after_seq: int = 0,
+    agent_task: asyncio.Task | None = None,
+) -> AsyncGenerator[str, None]:
+    """
+    Stream sequenced SSE frames from a `StreamEmitter` to an HTTP client.
+    Replays missed events (`seq > after_seq`), emits 10s heartbeats to prevent proxy
+    idle drops, and checks `request.is_disconnected()` every 250ms to cancel `agent_task`
+    promptly when the user clicks Stop.
+    """
+    missed, queue = emitter.subscribe(after_seq=after_seq)
+    last_sent_at = time.perf_counter()
+
+    try:
+        for evt in missed:
+            yield format_sse(evt["event"], evt["data"], seq=evt["seq"])
+            last_sent_at = time.perf_counter()
+
+        while True:
+            if await request.is_disconnected():
+                logger.info("[Chat Stream] Client disconnected: conv_id=%s run_id=%s", emitter.conversation_id, emitter.run_id)
+                if agent_task is not None and not agent_task.done():
+                    agent_task.cancel()
+                break
+
+            try:
+                evt = await asyncio.wait_for(queue.get(), timeout=_POLL_TIMEOUT_SECONDS)
+            except TimeoutError:
+                now = time.perf_counter()
+                if (now - last_sent_at) >= _HEARTBEAT_INTERVAL_SECONDS:
+                    yield format_sse("heartbeat", {"run_id": emitter.run_id, "ts": round(time.time(), 3)})
+                    last_sent_at = now
+                continue
+
+            if evt is None:
+                break
+
+            yield format_sse(evt["event"], evt["data"], seq=evt["seq"])
+            last_sent_at = time.perf_counter()
+    finally:
+        emitter.unsubscribe(queue)
+
+
+async def _execute_and_persist(
+    *,
+    emitter: StreamEmitter,
+    pool: asyncpg.Pool,
+    user_id: str,
+    conversation_id: str,
+    query: str,
+    history: list,
+    has_documents: bool,
+    images: list[str] | None,
+    user_tz: str | None,
+    memory_enabled: bool,
+    user_profile: dict | None,
+    upload_task: asyncio.Task[list[str]] | None,
+) -> None:
+    """Run the orchestrator turn, emit terminal events, and durably persist assistant blocks."""
+    stream_error = False
+    try:
+        await run_orchestrator_turn(
+            emitter=emitter,
+            query=query,
+            history=history,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            has_documents=has_documents,
+            images=images,
+            user_tz=user_tz,
+            memory_enabled=memory_enabled,
+            user_profile=user_profile,
+        )
+    except asyncio.CancelledError:
+        logger.info("[Chat Stream] Agent task cancelled: conv_id=%s run_id=%s", conversation_id, emitter.run_id)
+        raise
+    except Exception as err:
+        stream_error = True
+        logger.error("[Chat Stream] Stream generation failed: %s", err, exc_info=True)
+        emitter.emit("error", {"message": "An error occurred while processing your request. Please try again."})
+    finally:
+        emitter.close()
+
+        final_text = emitter.get_full_text()
+        persisted_blocks = emitter.get_persisted_blocks()
+        image_urls: list[str] = []
+
+        if upload_task is not None:
+            try:
+                image_urls = await asyncio.wait_for(asyncio.shield(upload_task), timeout=5.0)
+            except TimeoutError:
+                logger.debug("[Chat Stream] S3 image upload still in progress; continuing persistence.")
+            except asyncio.CancelledError:
+                pass
+            except Exception as exc:
+                logger.warning("[Chat Stream] Could not collect S3 image URLs: %s", exc)
+
+        if final_text or persisted_blocks:
+            assistant_metadata: dict = {
+                "blocks": persisted_blocks,
+                "route": emitter.route,
+                "duration_ms": emitter.elapsed_ms,
+            }
+            if images and emitter.route == "vision_agent":
+                summary = _extract_image_summary(final_text)
+                if summary:
+                    assistant_metadata["image_summaries"] = [summary]
+                if image_urls:
+                    assistant_metadata["image_urls"] = image_urls
+
+            try:
+                await asyncio.shield(
+                    save_message(
+                        pool,
+                        conversation_id,
+                        "assistant",
+                        final_text,
+                        metadata=assistant_metadata,
+                    )
+                )
+            except Exception:
+                logger.warning("[Chat Stream] Failed to persist assistant message to DB: conv_id=%s", conversation_id)
+
+            if final_text and memory_enabled and not has_documents:
+                _track_background_task(store_memories_background(user_id, query, final_text))
+
+        if not stream_error and final_text:
+            try:
+                current_title = await asyncio.shield(get_conversation_title(pool, conversation_id))
+                if current_title == "New Conversation":
+                    _track_background_task(auto_generate_title(pool, conversation_id, query))
+            except Exception as title_err:
+                logger.warning("[Chat Stream] Auto-title check failed: %s", title_err)
+
+
 async def stream_chat_response(
     request: Request,
     pool: asyncpg.Pool,
@@ -91,125 +237,34 @@ async def stream_chat_response(
     user_message_id: str | None = None,
 ) -> AsyncGenerator[str, None]:
     """
-    Coordinates Server-Sent Events (SSE) streaming for a chat turn.
-
-    Lifecycle:
-      1. If images are present, kicks off S3 upload concurrently so SSE starts immediately.
-      2. Consumes domain events from the multi-agent orchestrator (`astream_graph_events`).
-      3. Checks for client TCP disconnects on each event to terminate LLM execution early.
-      4. Buffers generated tokens into `full_answer` for message persistence.
-      5. In the `finally` block, uses `asyncio.shield` to guarantee database persistence
-         even if the HTTP connection is aborted by the client mid-stream.
-      6. Dispatches asynchronous background tasks (title generation, memory extraction)
-         without delaying client stream termination.
-      7. If vision agent was used, extracts an image summary and saves it in metadata.
+    Create a tracked run, launch the supervisor turn concurrently, and stream real-time
+    sequenced SSE events with heartbeats and immediate stop-button cancellation.
     """
-    full_answer: list[str] = []
-    stream_error: bool = False
-    executed_route: str = "general"
+    emitter = create_run(conversation_id=conversation_id, user_id=user_id)
+    emitter.emit("run.started", {"conversation_id": conversation_id})
 
-    # Start S3 image upload concurrently so it never blocks time-to-first-token
     upload_task: asyncio.Task[list[str]] | None = None
     if images:
         upload_task = _track_background_task(
             _upload_and_attach_images(pool, conversation_id, user_message_id, images)
         )
 
-    try:
-        async for evt in astream_graph_events(
-            query=query,
-            history=history,
+    agent_task = _track_background_task(
+        _execute_and_persist(
+            emitter=emitter,
+            pool=pool,
             user_id=user_id,
             conversation_id=conversation_id,
+            query=query,
+            history=history,
             has_documents=has_documents,
             images=images,
             user_tz=user_tz,
             memory_enabled=memory_enabled,
             user_profile=user_profile,
-        ):
-            # Check if the client closed their browser tab or aborted the fetch connection.
-            # Terminating here avoids wasting LLM token generation for disconnected clients.
-            if await request.is_disconnected():
-                logger.info("[Chat Stream] Client disconnected prematurely: conv_id=%s", conversation_id)
-                break
+            upload_task=upload_task,
+        )
+    )
 
-            event_type = evt.get("event", "message")
-            data = evt.get("data", {})
-
-            if event_type == "token":
-                content = data.get("content", "")
-                if content:
-                    full_answer.append(content)
-
-            # Track which route executed for image summary logic
-            if event_type == "done":
-                executed_route = data.get("route", executed_route)
-
-            yield format_sse(event_type, data)
-
-    except Exception as err:
-        stream_error = True
-        logger.error("[Chat Stream] Stream generation failed: %s", err, exc_info=True)
-        yield format_sse("error", {"message": "An error occurred while processing your request. Please try again."})
-
-    finally:
-        # Guarantee persistence of the generated content (or partial response on failure/disconnect).
-        # Wrapped in asyncio.shield so the database write completes even if this coroutine's task
-        # was cancelled due to an aborted client TCP connection.
-        final_text = "".join(full_answer)
-        saved_cancelled = False
-
-        # Collect S3 image URLs if upload finished (or finishes within a brief grace window)
-        image_urls: list[str] = []
-        if upload_task is not None:
-            try:
-                image_urls = await asyncio.wait_for(asyncio.shield(upload_task), timeout=5.0)
-            except TimeoutError:
-                logger.debug("[Chat Stream] S3 image upload still in progress; continuing persistence.")
-            except asyncio.CancelledError:
-                saved_cancelled = True
-            except Exception as exc:
-                logger.warning("[Chat Stream] Could not collect S3 image URLs: %s", exc)
-
-        if final_text:
-            # Build assistant message metadata
-            assistant_metadata = {}
-            if images and executed_route == "vision_agent":
-                # Store image summary so future turns know what was in the images
-                summary = _extract_image_summary(final_text)
-                if summary:
-                    assistant_metadata["image_summaries"] = [summary]
-                if image_urls:
-                    assistant_metadata["image_urls"] = image_urls
-
-            try:
-                await asyncio.shield(
-                    save_message(
-                        pool, conversation_id, "assistant", final_text,
-                        metadata=assistant_metadata or None,
-                    )
-                )
-            except asyncio.CancelledError:
-                saved_cancelled = True
-            except Exception:
-                logger.warning("[Chat Stream] Failed to persist assistant message to DB: conv_id=%s", conversation_id)
-
-            # Extract user memories in the background; does not block the streaming completion.
-            # We skip memory extraction if `has_documents` is true to prevent document facts
-            # from leaking into the user's global memory profile and appearing in other conversations.
-            if memory_enabled and not has_documents:
-                _track_background_task(store_memories_background(user_id, query, final_text))
-
-        # Auto-title first conversation message asynchronously if still named 'New Conversation'
-        if not stream_error:
-            try:
-                current_title = await asyncio.shield(get_conversation_title(pool, conversation_id))
-                if current_title == "New Conversation":
-                    _track_background_task(auto_generate_title(pool, conversation_id, query))
-            except asyncio.CancelledError:
-                saved_cancelled = True
-            except Exception as title_err:
-                logger.warning("[Chat Stream] Auto-title check failed: %s", title_err)
-
-        if saved_cancelled:
-            raise asyncio.CancelledError()
+    async for frame in stream_from_emitter(request, emitter, after_seq=0, agent_task=agent_task):
+        yield frame

@@ -12,14 +12,15 @@ Document ingestion pipeline:
 
 Called by the POST /api/v1/ingest endpoint.
 """
-import os
-import logging
-import tempfile
 import asyncio
-from pathlib import Path
+import contextlib
 import ipaddress
+import logging
+import os
 import socket
-from urllib.parse import urlparse, urljoin
+import tempfile
+from pathlib import Path
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from langchain_core.documents import Document
@@ -48,7 +49,7 @@ def _validate_safe_url(url: str) -> None:
     try:
         addr_info = socket.getaddrinfo(hostname, None)
     except socket.gaierror as exc:
-        raise ValueError(f"Could not resolve host '{hostname}': {exc}")
+        raise ValueError(f"Could not resolve host '{hostname}': {exc}") from exc
 
     for _, _, _, _, sockaddr in addr_info:
         ip_str = sockaddr[0]
@@ -76,44 +77,41 @@ async def download_file(url: str) -> Path:
     _validate_safe_url(current_url)
 
     suffix = Path(current_url.split("?")[0]).suffix or ".pdf"
-    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
+    tmp_fd, tmp_name = tempfile.mkstemp(suffix=suffix)
     try:
-        async with httpx.AsyncClient(timeout=60, follow_redirects=False) as client:
-            # Safely handle up to 3 redirects while validating each target IP
-            for _ in range(3):
-                async with client.stream("GET", current_url) as response:
-                    if response.is_redirect:
-                        location = response.headers.get("location")
-                        if not location:
-                            raise ValueError("Redirect received without Location header.")
-                        current_url = urljoin(current_url, location)
-                        _validate_safe_url(current_url)
-                        continue
+        with os.fdopen(tmp_fd, "wb") as tmp:
+            async with httpx.AsyncClient(timeout=60, follow_redirects=False) as client:
+                # Safely handle up to 3 redirects while validating each target IP
+                for _ in range(3):
+                    async with client.stream("GET", current_url) as response:
+                        if response.is_redirect:
+                            location = response.headers.get("location")
+                            if not location:
+                                raise ValueError("Redirect received without Location header.")
+                            current_url = urljoin(current_url, location)
+                            _validate_safe_url(current_url)
+                            continue
 
-                    response.raise_for_status()
-                    content_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
-                    if content_type.startswith("text/html") or content_type.startswith("application/xhtml+xml"):
-                        raise ValueError(f"Unsupported content type: {content_type}")
+                        response.raise_for_status()
+                        content_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
+                        if content_type.startswith("text/html") or content_type.startswith("application/xhtml+xml"):
+                            raise ValueError(f"Unsupported content type: {content_type}")
 
-                    downloaded = 0
-                    max_download_bytes = get_settings().max_download_bytes
-                    async for chunk in response.aiter_bytes():
-                        downloaded += len(chunk)
-                        if downloaded > max_download_bytes:
-                            raise ValueError("Remote file is too large to ingest safely.")
-                        tmp.write(chunk)
-                    break
-            else:
-                raise ValueError("Too many redirects while fetching document.")
-        tmp.close()
-        return Path(tmp.name)
+                        downloaded = 0
+                        max_download_bytes = get_settings().max_download_bytes
+                        async for chunk in response.aiter_bytes():
+                            downloaded += len(chunk)
+                            if downloaded > max_download_bytes:
+                                raise ValueError("Remote file is too large to ingest safely.")
+                            tmp.write(chunk)
+                        break
+                else:
+                    raise ValueError("Too many redirects while fetching document.")
+        return Path(tmp_name)
     except Exception:
-        tmp.close()
-        if os.path.exists(tmp.name):
-            try:
-                os.unlink(tmp.name)
-            except OSError:
-                pass
+        with contextlib.suppress(OSError):
+            if os.path.exists(tmp_name):
+                os.unlink(tmp_name)
         raise
 
 
@@ -136,7 +134,8 @@ def _try_fast_local_extract(file_path: Path) -> list[str] | None:
             import pymupdf
             doc = pymupdf.open(str(file_path))
             pages = []
-            for page in doc:
+            for page_idx in range(len(doc)):
+                page = doc[page_idx]
                 text = page.get_text()
                 if text and text.strip():
                     pages.append(text.strip())

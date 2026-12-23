@@ -3,9 +3,12 @@ app/agents/tools/encyclopedia.py
 
 Wikipedia encyclopedic search tool (pure asynchronous implementation).
 """
+from urllib.parse import quote
+
 from langchain_core.tools import StructuredTool
 
 from app.core.http_client import get_http_client
+from app.core.stream_context import emit_stream_event
 
 
 async def _search_wikipedia_async(query: str) -> str:
@@ -29,10 +32,21 @@ async def _search_wikipedia_async(query: str) -> str:
             return "No Wikipedia articles found."
 
         snippets = []
+        sources = []
         for item in search_results:
-            title = item.get("title")
+            title = str(item.get("title") or "")
             snippet = item.get("snippet", "").replace('<span class="searchmatch">', "").replace("</span>", "")
             snippets.append(f"Title: {title}\nSnippet: {snippet}")
+            if title:
+                sources.append({
+                    "title": title,
+                    "url": f"https://en.wikipedia.org/wiki/{quote(title.replace(' ', '_'))}",
+                    "domain": "en.wikipedia.org",
+                })
+        emit_stream_event(
+            "tool.progress",
+            {"tool": "wikipedia_search", "message": f"Found {len(sources)} Wikipedia articles", "sources": sources},
+        )
         return "\n\n---\n\n".join(snippets)
     except Exception as e:
         return f"Wikipedia search unavailable: {e}"

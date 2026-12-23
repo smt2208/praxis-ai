@@ -45,6 +45,7 @@ export const ChatWindow = ({
     setConversationId,
     ensureActiveConversation,
     doSend,
+    attachToActiveRun,
     handleStop,
     handleRetry,
   } = useChatStream({
@@ -59,6 +60,7 @@ export const ChatWindow = ({
 
   const {
     ingesting,
+    isUploadingRef,
     uploadingFileName,
     activeFiles,
     setActiveFiles,
@@ -81,11 +83,13 @@ export const ChatWindow = ({
   const { loadingHistory } = useConversationHistory({
     conversationId,
     isSendingRef,
+    isUploadingRef,
     setMessages,
     setActiveFiles,
     clearImages,
     setError,
     onResetConversation: handleResetConversation,
+    attachToActiveRun,
   });
 
   // Auto-open the attachments panel whenever a doc finishes ingesting

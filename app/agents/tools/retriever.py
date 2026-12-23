@@ -14,6 +14,7 @@ import asyncio
 from langchain_core.tools import StructuredTool
 
 from app.config import get_settings
+from app.core.stream_context import emit_stream_event
 from app.services.vector_store import (
     build_conversation_filter,
     get_qdrant_client,
@@ -85,24 +86,26 @@ def build_hybrid_retriever(user_id: str, conversation_id: str) -> StructuredTool
                 break
         return all_chunks
 
-    def _run_retriever(query: str) -> str:
+    def _run_retriever(query: str) -> tuple[str, list[dict[str, object]], int]:
         if _is_global_query(query):
             raw_chunks = _fetch_all_chunks()
             if not raw_chunks:
-                return "No documents found in your knowledge base for this conversation."
+                return "No documents found in your knowledge base for this conversation.", [], 0
 
             raw_chunks.sort(key=lambda p: (
                 p.payload.get("metadata", {}).get("page", p.payload.get("page", 0))
             ))
 
             parts = []
+            sources: list[dict[str, object]] = []
+            seen_sources: set[tuple[str, str]] = set()
             total_chars = 0
             max_chars = settings.max_context_chars
 
             for point in raw_chunks:
                 payload = point.payload
                 meta = payload.get("metadata", payload)
-                source = meta.get("source") or "Document"
+                source = str(meta.get("source") or "Document")
                 page = meta.get("page", "?")
                 text = payload.get("page_content", "")
                 if text.strip():
@@ -112,21 +115,47 @@ def build_hybrid_retriever(user_id: str, conversation_id: str) -> StructuredTool
                         break
                     parts.append(chunk_str)
                     total_chars += len(chunk_str)
+                    src_key = (source, str(page))
+                    if src_key not in seen_sources:
+                        seen_sources.add(src_key)
+                        sources.append({"title": source, "page": page})
 
-            return "\n\n---\n\n".join(parts)
+            return "\n\n---\n\n".join(parts), sources, len(parts)
         else:
             docs = retriever.invoke(query)
             if not docs:
-                return "No relevant documents found in your knowledge base."
+                return "No relevant documents found in your knowledge base.", [], 0
 
-            return "\n\n---\n\n".join(
+            sources = []
+            seen_sources = set()
+            for d in docs:
+                source = str(d.metadata.get("source") or "Document")
+                page = d.metadata.get("page", "?")
+                src_key = (source, str(page))
+                if src_key not in seen_sources:
+                    seen_sources.add(src_key)
+                    sources.append({"title": source, "page": page})
+
+            text_out = "\n\n---\n\n".join(
                 f"[Source: {d.metadata.get('source') or 'Document'} | Page {d.metadata.get('page', '?')}]\n{d.page_content}"
                 for d in docs
             )
+            return text_out, sources, len(docs)
 
     async def _run_retriever_async(query: str) -> str:
         """Async wrapper: offloads the synchronous Qdrant retriever to a thread pool."""
-        return await asyncio.to_thread(_run_retriever, query)
+        text_out, sources, count = await asyncio.to_thread(_run_retriever, query)
+        if sources:
+            unique_files = {str(s["title"]) for s in sources}
+            emit_stream_event(
+                "tool.progress",
+                {
+                    "tool": "knowledge_search",
+                    "message": f"Retrieved {count} excerpts from {len(unique_files)} document(s)",
+                    "sources": sources[:8],
+                },
+            )
+        return text_out
 
     return StructuredTool.from_function(
         coroutine=_run_retriever_async,
