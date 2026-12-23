@@ -5,7 +5,7 @@ export const chatApi = {
     conversationId,
     message,
     images = [],
-    { onAgentStart, onToken, onDone, onError, signal } = {}
+    { onEvent, onAgentStart, onToken, onDone, onError, signal } = {}
   ) => {
     const response = await fetchWithAuthRetry('/api/v1/chat/stream', {
       method: 'POST',
@@ -17,6 +17,38 @@ export const chatApi = {
       throw new Error(await extractErrorMessage(response, 'Stream failed'));
     }
 
-    await parseSSEStream(response.body, { onAgentStart, onToken, onDone, onError });
+    return parseSSEStream(response.body, {
+      onEvent,
+      onAgentStart,
+      onToken,
+      onDone,
+      onError,
+    });
+  },
+
+  resumeRunStream: async (
+    runId,
+    afterSeq = 0,
+    { onEvent, onAgentStart, onToken, onDone, onError, signal } = {}
+  ) => {
+    const response = await fetchWithAuthRetry(
+      `/api/v1/chat/runs/${encodeURIComponent(runId)}/stream?after_seq=${afterSeq}`,
+      {
+        method: 'GET',
+        signal,
+      }
+    );
+
+    if (!response.ok || !response.body) {
+      throw new Error(await extractErrorMessage(response, 'Stream reconnect failed'));
+    }
+
+    return parseSSEStream(response.body, {
+      onEvent,
+      onAgentStart,
+      onToken,
+      onDone,
+      onError,
+    });
   },
 };

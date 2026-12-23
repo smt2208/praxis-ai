@@ -39,8 +39,8 @@ async def get_current_user(
         if not sub or not isinstance(sub, str):
             raise credentials_exception
         user_id = sub
-    except JWTError:
-        raise credentials_exception
+    except JWTError as err:
+        raise credentials_exception from err
 
     # Return a lightweight dict — avoids a DB round-trip on every request.
     return {"id": user_id, "email": payload.get("email")}
