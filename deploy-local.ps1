@@ -21,7 +21,7 @@ param(
     [switch]$NoCache
 )
 
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Continue"
 $RepoRoot = $PSScriptRoot
 Set-Location $RepoRoot
 
@@ -38,7 +38,7 @@ function Write-Step($Message) {
 
 # 1. Verify Docker Desktop is running
 Write-Step "Checking Docker Desktop..."
-docker info *> $null
+docker info --format "{{.ServerVersion}}" *> $null
 if ($LASTEXITCODE -ne 0) {
     throw "Docker Desktop is not running. Start Docker Desktop and re-run this script."
 }
@@ -94,7 +94,7 @@ if (-not $pgExists) {
         postgres:16-alpine | Out-Null
 } else {
     docker start $PostgresContainer *> $null
-    docker network connect $NetworkName $PostgresContainer 2>$null
+    docker network connect $NetworkName $PostgresContainer *> $null
 }
 
 # Wait for Postgres readiness
@@ -122,7 +122,7 @@ if (-not $qdExists) {
         qdrant/qdrant:latest | Out-Null
 } else {
     docker start $QdrantContainer *> $null
-    docker network connect $NetworkName $QdrantContainer 2>$null
+    docker network connect $NetworkName $QdrantContainer *> $null
 }
 
 # 7. Build and restart the FastAPI backend container
@@ -134,7 +134,7 @@ docker @buildArgs
 if ($LASTEXITCODE -ne 0) { throw "Docker build failed." }
 
 Write-Step "Restarting backend container ($ApiContainer)..."
-docker rm -f $ApiContainer 2>$null | Out-Null
+docker rm -f $ApiContainer *> $null
 
 docker run -d `
     --name $ApiContainer `
@@ -145,6 +145,7 @@ docker run -d `
     -e POSTGRES_HOST=$PostgresContainer `
     -e POSTGRES_PORT=5432 `
     -e QDRANT_URL="http://${QdrantContainer}:6333" `
+    -e QDRANT_API_KEY="" `
     -e APP_BASE_URL="http://localhost:5173" `
     -e CORS_ORIGINS="http://localhost:5173,http://127.0.0.1:5173" `
     $ApiImage | Out-Null
@@ -156,7 +157,7 @@ Write-Host "Waiting for backend health check at http://localhost:8000/health..."
 $healthy = $false
 for ($i = 0; $i -lt 45; $i++) {
     try {
-        $resp = Invoke-RestMethod -Uri "http://localhost:8000/health" -TimeoutSec 2
+        $resp = Invoke-RestMethod -Uri "http://localhost:8000/health" -TimeoutSec 2 -ErrorAction Stop
         if ($resp.status -eq "healthy") {
             $healthy = $true
             break
