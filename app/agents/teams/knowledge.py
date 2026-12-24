@@ -30,9 +30,8 @@ from app.agents.prompts.knowledge import (
     SYNTHESIZER_HUMAN,
     SYNTHESIZER_SYSTEM,
 )
-from app.agents.streaming import extract_text_chunks
-from app.agents.tools import build_hybrid_retriever, web_search_tool
-from app.agents.tools.retriever import is_global_query
+from app.agents.tools.retriever import build_hybrid_retriever, is_global_query
+from app.agents.tools.web_search import web_search_tool
 from app.core.llm import get_chat_llm, get_fast_llm, get_structured_llm
 
 logger = logging.getLogger(__name__)
@@ -292,20 +291,20 @@ _knowledge_graph = _build_knowledge_graph()
 
 
 # ---------------------------------------------------------------------------
-# Public Streaming Execution API
+# Public Execution API
 # ---------------------------------------------------------------------------
 
-@traceable(name="Knowledge Team Stream", run_type="chain")
-async def astream_knowledge_team(
+@traceable(name="Knowledge Team", run_type="chain")
+async def run_knowledge_team(
     query: str,
     user_id: str,
     conversation_id: str,
     history: list | None = None,
     user_context: str = "",
-):
+) -> str:
     """
-    Enterprise RAG streaming with Corrective RAG (CRAG) verification.
-    Streams from the compiled LangGraph CRAG subgraph.
+    Enterprise RAG execution with Corrective RAG (CRAG) verification.
+    Invokes the compiled LangGraph CRAG subgraph and returns the synthesized answer.
     """
     history_summary = format_history(history) if history else ""
 
@@ -323,38 +322,5 @@ async def astream_knowledge_team(
         "final_answer": "",
     }
 
-    yield {"type": "status", "message": "Analyzing query..."}
-
-    synthesizing_started = False
-    tokens_streamed = False
-
-    async for mode, payload in _knowledge_graph.astream(
-        initial_state,
-        stream_mode=["messages", "updates"],
-    ):
-        if mode == "updates":
-            for node_name, update in payload.items():
-                if node_name == "rewrite":
-                    yield {"type": "status", "message": "Searching documents..."}
-                elif node_name == "retrieve":
-                    yield {"type": "status", "message": "Thinking..."}
-                elif node_name == "evaluate":
-                    if not update.get("is_sufficient", True):
-                        yield {"type": "status", "message": "Searching web for supplementary context..."}
-                elif node_name == "synthesize":
-                    final_answer = update.get("final_answer", "")
-                    if not tokens_streamed and final_answer:
-                        if not synthesizing_started:
-                            yield {"type": "status", "message": "Generating answer..."}
-                        yield {"type": "token", "content": final_answer}
-
-        elif mode == "messages":
-            chunk, metadata = payload
-            if metadata.get("langgraph_node") == "synthesize":
-                if not synthesizing_started:
-                    synthesizing_started = True
-                    yield {"type": "status", "message": "Generating answer..."}
-
-                for text in extract_text_chunks(chunk.content):
-                    tokens_streamed = True
-                    yield {"type": "token", "content": text}
+    result = await _knowledge_graph.ainvoke(initial_state)
+    return result.get("final_answer", "")

@@ -10,8 +10,8 @@ import asyncpg
 from fastapi import APIRouter, Depends, status
 
 from app.core.dependencies import get_current_user, get_pool
-from app.db import set_memory_enabled
-from app.schemas import MemoryToggleRequest
+from app.db.users import set_memory_enabled
+from app.schemas.memory import MemoryToggleRequest
 from app.services.memory import delete_all_memories
 
 logger = logging.getLogger(__name__)

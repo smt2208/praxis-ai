@@ -47,7 +47,7 @@ export const MessageItem = ({ message }) => {
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '4px 0', color: 'var(--text-muted)' }}>
               <Loader2 size={16} style={{ animation: 'spin 1s linear infinite', color: 'var(--primary)' }} />
               <span style={{ fontSize: '0.88rem', fontWeight: 500 }}>
-                {message.status_message || 'Thinking...'}
+                Thinking...
               </span>
             </div>
           )}

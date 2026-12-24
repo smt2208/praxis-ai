@@ -61,7 +61,7 @@ async function refreshTokenPair(refreshToken) {
 }
 
 /**
- * Shared fetch wrapper used by both JSON requests and SSE streaming.
+ * Shared fetch wrapper for API requests.
  * Automatically injects auth/timezone headers and retries once on 401 after refreshing tokens.
  */
 export async function fetchWithAuthRetry(endpoint, options = {}) {
@@ -137,47 +137,6 @@ export async function request(endpoint, options = {}) {
   }
 
   return response.json();
-}
-
-/**
- * Parse a Server-Sent Events (SSE) ReadableStream and dispatch typed callbacks.
- */
-export async function parseSSEStream(body, { onAgentStart, onToken, onDone, onError } = {}) {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-
-    buffer += decoder.decode(value, { stream: true });
-    const parts = buffer.split('\n\n');
-    buffer = parts.pop() || '';
-
-    for (const part of parts) {
-      if (!part.trim()) continue;
-      const lines = part.split('\n');
-      let eventType = 'message';
-      let dataStr = '';
-
-      for (const line of lines) {
-        if (line.startsWith('event:')) eventType = line.slice(6).trim();
-        else if (line.startsWith('data:')) dataStr += line.slice(5).trim();
-      }
-
-      if (!dataStr) continue;
-      try {
-        const data = JSON.parse(dataStr);
-        if (eventType === 'agent_start' && onAgentStart) onAgentStart(data);
-        else if (eventType === 'token' && onToken) onToken(data);
-        else if (eventType === 'done' && onDone) onDone(data);
-        else if (eventType === 'error' && onError) onError(data);
-      } catch {
-        // Ignore malformed SSE JSON payload
-      }
-    }
-  }
 }
 
 /**

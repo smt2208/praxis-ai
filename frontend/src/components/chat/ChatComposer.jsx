@@ -1,11 +1,10 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Send, Square, Plus, Loader2, X, ImageIcon, FileUp } from 'lucide-react';
+import { Send, Plus, Loader2, X, ImageIcon, FileUp } from 'lucide-react';
 
 export const ChatComposer = ({
   inputMessage,
   onInputChange,
   onSend,
-  onStop,
   sending,
   ingesting,
   uploadingFileName,
@@ -163,25 +162,14 @@ export const ChatComposer = ({
           disabled={ingesting}
         />
 
-        {sending ? (
-          <button
-            type="button"
-            className="send-btn stop-btn"
-            onClick={onStop}
-            title="Stop generating"
-          >
-            <Square size={14} fill="white" />
-          </button>
-        ) : (
-          <button
-            type="submit"
-            className="send-btn"
-            disabled={(!inputMessage.trim() && selectedImages.length === 0) || ingesting}
-            title="Send Message"
-          >
-            <Send size={18} />
-          </button>
-        )}
+        <button
+          type="submit"
+          className="send-btn"
+          disabled={(!inputMessage.trim() && selectedImages.length === 0) || ingesting || sending}
+          title={sending ? 'Sending...' : 'Send Message'}
+        >
+          {sending ? <Loader2 size={18} className="spin-icon" /> : <Send size={18} />}
+        </button>
       </form>
     </div>
   );

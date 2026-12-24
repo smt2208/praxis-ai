@@ -28,7 +28,7 @@ from slowapi.middleware import SlowAPIMiddleware
 
 from app.config import get_settings
 from app.core.http_client import close_http_client
-from app.db import init_db_pool
+from app.db.connection import init_db_pool
 from app.routers.auth import router as auth_router
 from app.routers.health import router as health_router
 from app.routers.conversations import router as conversations_router

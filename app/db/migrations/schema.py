@@ -4,6 +4,7 @@ app/db/migrations/schema.py
 Schema DDL statements and incremental column migrations.
 All statements are idempotent using 'IF NOT EXISTS'.
 """
+import asyncpg
 
 _CREATE_TABLES_SQL = """
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
@@ -110,3 +111,12 @@ MIGRATION_STATEMENTS = [
     _ADD_MESSAGES_METADATA_COL,
     _CREATE_INDEXES_SQL,
 ]
+
+
+async def run_migrations(conn: asyncpg.Connection) -> None:
+    """
+    Execute all schema creation, column addition, and index creation migrations sequentially.
+    All statements are idempotent.
+    """
+    for statement in MIGRATION_STATEMENTS:
+        await conn.execute(statement)

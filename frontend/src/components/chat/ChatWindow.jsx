@@ -3,7 +3,7 @@ import { AttachmentsPanel } from './AttachmentsPanel';
 import { ChatHeader } from './ChatHeader';
 import { MessageList } from './MessageList';
 import { ChatComposer } from './ChatComposer';
-import { useChatStream } from '../../hooks/useChatStream';
+import { useChat } from '../../hooks/useChat';
 import { useFileUpload } from '../../hooks/useFileUpload';
 import { useImageSelection } from '../../hooks/useImageSelection';
 import { useConversationHistory } from '../../hooks/useConversationHistory';
@@ -45,9 +45,8 @@ export const ChatWindow = ({
     setConversationId,
     ensureActiveConversation,
     doSend,
-    handleStop,
     handleRetry,
-  } = useChatStream({
+  } = useChat({
     scrollToBottom,
     onConversationCreated: onSelectActiveConv,
     onRefreshConversations,
@@ -152,7 +151,6 @@ export const ChatWindow = ({
           inputMessage={inputMessage}
           onInputChange={setInputMessage}
           onSend={handleSend}
-          onStop={handleStop}
           sending={sending}
           ingesting={ingesting}
           uploadingFileName={uploadingFileName}

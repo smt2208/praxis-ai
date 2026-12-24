@@ -12,20 +12,20 @@ import asyncpg
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 
 from app.core.dependencies import get_current_user, get_pool
-from app.db import (
+from app.db.conversations import (
     create_conversation,
-    get_conversation_documents,
     get_conversations_by_user,
-    get_history,
     prune_empty_conversations,
     verify_conversation_ownership,
 )
-from app.schemas import (
+from app.db.documents import get_conversation_documents
+from app.db.messages import get_history
+from app.schemas.chat import MessageResponse
+from app.schemas.conversations import (
     ConversationCreateRequest,
     ConversationListItem,
     ConversationListResponse,
     ConversationResponse,
-    MessageResponse,
 )
 from app.services.conversations import delete_conversation_with_assets
 

@@ -1,50 +1,44 @@
 """
 app/routers/chat.py
 
-Chat HTTP endpoints — thin router that delegates to the orchestrator and services.
+Chat HTTP endpoint — simple JSON request/response backed by the multi-agent orchestrator.
 """
 import asyncio
 import logging
 
 import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import StreamingResponse
 
 from app.core.dependencies import get_current_user, get_pool
-from app.db import (
-    get_conversation_has_documents,
-    get_history,
-    get_user_by_id,
-    save_message,
-    verify_conversation_ownership,
-)
+from app.db.conversations import get_conversation_has_documents, verify_conversation_ownership
+from app.db.messages import get_history, save_message
+from app.db.users import get_user_by_id
 from app.middleware.rate_limit import limiter
-from app.schemas import ChatRequest
-from app.services.chat_stream import stream_chat_response
+from app.schemas.chat import ChatRequest, ChatResponse
+from app.services.chat import handle_chat_turn
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1", tags=["Chat"])
 
 
-@router.post("/chat/stream")
+@router.post("/chat", response_model=ChatResponse)
 @limiter.limit("7/minute")
-async def chat_stream(
+async def chat(
     request: Request,
     body: ChatRequest,
     pool: asyncpg.Pool = Depends(get_pool),
     current_user: dict = Depends(get_current_user),
-):
+) -> ChatResponse:
     """
-    Streaming chat endpoint via Server-Sent Events (SSE).
+    Standard request/response chat endpoint.
 
     Flow:
       1. Validates presence of either text message or uploaded image.
-      2. Verifies session ownership to prevent cross-tenant message injection.
-      3. Concurrently fetches conversation history, document status, memory settings,
-         and user profile via asyncio.gather to minimize latency before stream start.
+      2. Verifies conversation ownership.
+      3. Concurrently fetches history, document status, and user profile.
       4. Saves the incoming user message to Postgres.
-      5. Returns a Starlette StreamingResponse with headers tuned to disable reverse-proxy buffering.
+      5. Executes the orchestrator and returns the full response JSON.
     """
     if not body.message.strip() and not body.images:
         raise HTTPException(
@@ -56,7 +50,6 @@ async def chat_stream(
     if not owns:
         raise HTTPException(status_code=404, detail="Conversation not found.")
 
-    # Concurrently execute 3 database lookups in parallel (user_profile already includes memory_enabled)
     history, has_documents, user_profile = await asyncio.gather(
         get_history(pool, body.conversation_id, limit=30),
         get_conversation_has_documents(pool, body.conversation_id),
@@ -69,7 +62,6 @@ async def chat_stream(
     )
 
     saved_user_msg = body.message.strip() if body.message.strip() else "Describe and analyze the attached image(s)."
-    # Attach image metadata so future turns know images were shared in this turn
     msg_metadata = {}
     if body.images:
         msg_metadata["image_count"] = len(body.images)
@@ -78,8 +70,7 @@ async def chat_stream(
     )
     user_tz = request.headers.get("x-user-timezone")
 
-    event_generator = stream_chat_response(
-        request=request,
+    answer, route = await handle_chat_turn(
         pool=pool,
         user_id=current_user["id"],
         conversation_id=body.conversation_id,
@@ -93,16 +84,4 @@ async def chat_stream(
         user_message_id=user_message_id,
     )
 
-    return StreamingResponse(
-        event_generator,
-        media_type="text/event-stream",
-        headers={
-            # Prevent browser and intermediate caching of the streaming responses
-            "Cache-Control": "no-cache",
-            # Maintain persistent HTTP connection for the duration of the stream
-            "Connection": "keep-alive",
-            # Disables response buffering in Nginx and Cloudflare so SSE chunks stream immediately
-            "X-Accel-Buffering": "no",
-        },
-    )
-
+    return ChatResponse(answer=answer, route=route)

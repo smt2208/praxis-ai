@@ -15,7 +15,6 @@ from langgraph.graph import END, START, StateGraph
 from langsmith import traceable
 
 from app.agents.prompts.vision import VISION_SYSTEM
-from app.agents.streaming import extract_text_chunks
 from app.config import get_settings
 from app.core.llm import get_chat_llm
 
@@ -117,24 +116,18 @@ _vision_graph = _build_vision_graph()
 
 
 # ---------------------------------------------------------------------------
-# Public Streaming Execution API
+# Public Execution API
 # ---------------------------------------------------------------------------
 
-@traceable(name="Vision Agent Stream", run_type="chain")
-async def astream_vision_agent(
+@traceable(name="Vision Agent", run_type="chain")
+async def run_vision_agent(
     query: str,
     images: list[str],
     history: list,
     doc_context: str = "",
     user_context: str = "",
-):
-    """
-    Async generator yielding LLM token strings in real-time for SSE.
-
-    Args:
-        doc_context: Optional pre-fetched document context for cross-modal queries.
-        user_context: Optional user profile, memory, and prior image summary context.
-    """
+) -> str:
+    """Invoke the compiled Vision Agent subgraph and return the final analysis."""
     initial_state: VisionState = {
         "query": query,
         "images": images,
@@ -144,19 +137,6 @@ async def astream_vision_agent(
         "messages": [],
         "final_answer": "",
     }
-    tokens_streamed = False
 
-    async for mode, payload in _vision_graph.astream(
-        initial_state,
-        stream_mode=["messages", "updates"],
-    ):
-        if mode == "messages":
-            chunk, metadata = payload
-            if metadata.get("langgraph_node") == "generate":
-                for text in extract_text_chunks(chunk.content):
-                    tokens_streamed = True
-                    yield text
-        elif mode == "updates":
-            update = payload.get("generate", {})
-            if not tokens_streamed and update.get("final_answer"):
-                yield update["final_answer"]
+    result = await _vision_graph.ainvoke(initial_state)
+    return result.get("final_answer", "")

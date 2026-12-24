@@ -31,14 +31,10 @@ from app.agents.prompts.research import (
     REPORTER_SYSTEM,
     RESEARCHER_HUMAN,
 )
-from app.agents.streaming import extract_text_chunks
-from app.agents.tools import (
-    arxiv_tool,
-    get_current_time_str,
-    pubmed_tool,
-    web_search_tool,
-    wikipedia_tool,
-)
+from app.agents.tools.academic import arxiv_tool, pubmed_tool
+from app.agents.tools.encyclopedia import wikipedia_tool
+from app.agents.tools.time_utils import get_current_time_str
+from app.agents.tools.web_search import web_search_tool
 from app.config import get_settings
 from app.core.llm import get_chat_llm
 
@@ -191,20 +187,17 @@ _research_graph = _build_research_graph()
 
 
 # ---------------------------------------------------------------------------
-# Public Streaming Execution API
+# Public Execution API
 # ---------------------------------------------------------------------------
 
-@traceable(name="Research Team Stream", run_type="chain")
-async def astream_research_team(
+@traceable(name="Research Team", run_type="chain")
+async def run_research_team(
     query: str,
     history: list | None = None,
     user_tz: str | None = None,
     user_context: str = "",
-):
-    """
-    Async generator yielding step-by-step progress then streaming report tokens.
-    Streams from the compiled LangGraph research subgraph.
-    """
+) -> str:
+    """Invoke the compiled LangGraph research subgraph and return the final report."""
     history_summary = format_history(history) if history else ""
 
     initial_state: ResearchState = {
@@ -218,33 +211,5 @@ async def astream_research_team(
         "final_report": "",
     }
 
-    yield {"type": "status", "message": "Researching..."}
-
-    synthesizing_started = False
-    tokens_streamed = False
-
-    async for mode, payload in _research_graph.astream(
-        initial_state,
-        stream_mode=["messages", "updates"],
-    ):
-        if mode == "updates":
-            for node_name, update in payload.items():
-                if node_name in ("planner", "researcher"):
-                    yield {"type": "status", "message": "Researching..."}
-                elif node_name == "reporter":
-                    final_report = update.get("final_report", "")
-                    if not tokens_streamed and final_report:
-                        if not synthesizing_started:
-                            yield {"type": "status", "message": "Synthesizing..."}
-                        yield {"type": "token", "content": final_report}
-
-        elif mode == "messages":
-            chunk, metadata = payload
-            if metadata.get("langgraph_node") == "reporter":
-                if not synthesizing_started:
-                    synthesizing_started = True
-                    yield {"type": "status", "message": "Synthesizing..."}
-
-                for text in extract_text_chunks(chunk.content):
-                    tokens_streamed = True
-                    yield {"type": "token", "content": text}
+    result = await _research_graph.ainvoke(initial_state)
+    return result.get("final_report", "")

@@ -8,7 +8,7 @@ import logging
 
 import asyncpg
 
-from app.db import delete_conversation
+from app.db.conversations import delete_conversation
 from app.services.storage import delete_conversation_s3_images
 from app.services.vector_store import delete_conversation_chunks
 

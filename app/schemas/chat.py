@@ -11,7 +11,7 @@ from app.schemas.common import UUIDStr
 
 
 class ChatRequest(BaseModel):
-    """Payload for initiating or continuing an SSE chat streaming session."""
+    """Payload for sending a chat message."""
 
     conversation_id: UUIDStr = Field(description="UUID of the conversation thread.")
     message: str = Field(default="", description="User query text. Can be empty if images are provided.")
@@ -20,6 +20,13 @@ class ChatRequest(BaseModel):
         max_length=5,
         description="List of base64 data URIs or image URLs, max 5 images.",
     )
+
+
+class ChatResponse(BaseModel):
+    """Response payload returned by the chat endpoint."""
+
+    answer: str = Field(description="Assistant markdown response.")
+    route: str = Field(description="Specialist agent route that handled the request.")
 
 
 class MessageResponse(BaseModel):

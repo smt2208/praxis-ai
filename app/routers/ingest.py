@@ -18,13 +18,15 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 
 from app.config import get_settings
 from app.core.dependencies import get_current_user, get_pool
-from app.db import (
-    add_conversation_document,
-    check_document_exists,
+from app.db.conversations import (
     mark_conversation_has_documents,
     verify_conversation_ownership,
 )
-from app.schemas import IngestRequest, IngestResponse
+from app.db.documents import (
+    add_conversation_document,
+    check_document_exists,
+)
+from app.schemas.ingest import IngestRequest, IngestResponse
 from app.services.ingestion import ingest_document
 
 logger = logging.getLogger(__name__)

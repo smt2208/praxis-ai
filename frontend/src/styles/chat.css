@@ -378,14 +378,6 @@
   box-shadow: none;
 }
 
-.send-btn.stop-btn {
-  background: var(--accent-rose);
-}
-
-.send-btn.stop-btn:hover {
-  background: #dc2626;
-}
-
 /* =========================================================
    MOBILE — Sidebar overlay & responsive
    ========================================================= */

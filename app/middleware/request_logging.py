@@ -10,9 +10,6 @@ For every HTTP request this middleware:
   3. Logs the method, path, status, and elapsed time at INFO level.
   4. Returns the X-Request-ID header in the response so clients can
      correlate their own traces.
-
-SSE / streaming endpoints: the timing reflects time-to-first-byte only
-because the response object is returned before the stream completes.
 """
 
 import logging

@@ -7,7 +7,7 @@ import asyncpg
 from fastapi import APIRouter, Depends, Response, status
 
 from app.core.dependencies import get_pool
-from app.schemas import HealthResponse
+from app.schemas.health import HealthResponse
 from app.services.vector_store import check_qdrant_health
 
 router = APIRouter(tags=["System"])

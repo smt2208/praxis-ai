@@ -27,24 +27,26 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
-from app.db import (
-    create_user,
+from app.db.refresh_tokens import (
     delete_all_user_refresh_tokens,
     delete_refresh_token,
     get_refresh_token,
+    rotate_refresh_token,
+    save_refresh_token,
+)
+from app.db.users import (
+    create_user,
     get_user_by_email,
     get_user_by_id,
     get_user_by_reset_token,
     reset_user_password,
-    rotate_refresh_token,
-    save_refresh_token,
     set_password_reset_token,
     set_verification_token,
     update_user_profile,
     verify_email_token,
 )
 from app.middleware.rate_limit import limiter
-from app.schemas import (
+from app.schemas.auth import (
     ForgotPasswordRequest,
     LoginRequest,
     LogoutRequest,

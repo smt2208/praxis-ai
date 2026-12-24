@@ -6,7 +6,7 @@ Called once at application startup via the FastAPI lifespan.
 """
 import asyncpg
 from app.config import Settings
-from app.db.migrations import run_migrations
+from app.db.migrations.schema import run_migrations
 
 
 async def init_db_pool(settings: Settings) -> asyncpg.Pool:
