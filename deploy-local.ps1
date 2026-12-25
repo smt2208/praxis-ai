@@ -31,6 +31,8 @@ $PostgresContainer = "praxis-postgres"
 $QdrantContainer = "praxis-qdrant"
 $ApiContainer = "praxis-api-local"
 $ApiImage = "praxis-backend:dev"
+# Both local containers must use the credentials of the existing local PostgreSQL volume.
+$LocalDatabase = @("-e", "POSTGRES_USER=postgres", "-e", "POSTGRES_PASSWORD=postgres", "-e", "POSTGRES_DB=praxis")
 
 function Write-Step($Message) {
     Write-Host "`n==> $Message" -ForegroundColor Cyan
@@ -86,10 +88,8 @@ if (-not $pgExists) {
         --name $PostgresContainer `
         --network $NetworkName `
         --restart unless-stopped `
-        -e POSTGRES_USER=postgres `
-        -e POSTGRES_PASSWORD=postgres `
-        -e POSTGRES_DB=praxis `
-        -p 5432:5432 `
+        @LocalDatabase `
+        -p 127.0.0.1:5432:5432 `
         -v praxis_pgdata:/var/lib/postgresql/data `
         postgres:16-alpine | Out-Null
 } else {
@@ -116,8 +116,8 @@ if (-not $qdExists) {
         --name $QdrantContainer `
         --network $NetworkName `
         --restart unless-stopped `
-        -p 6333:6333 `
-        -p 6334:6334 `
+        -p 127.0.0.1:6333:6333 `
+        -p 127.0.0.1:6334:6334 `
         -v praxis_qdrant:/qdrant/storage `
         qdrant/qdrant:latest | Out-Null
 } else {
@@ -129,7 +129,7 @@ if (-not $qdExists) {
 Write-Step "Building backend Docker image ($ApiImage)..."
 $buildArgs = @("build", "-t", $ApiImage)
 if ($NoCache) { $buildArgs += "--no-cache" }
-$buildArgs += "."
+$buildArgs += "./backend"
 docker @buildArgs
 if ($LASTEXITCODE -ne 0) { throw "Docker build failed." }
 
@@ -140,14 +140,14 @@ docker run -d `
     --name $ApiContainer `
     --network $NetworkName `
     --restart unless-stopped `
-    -p 8000:8000 `
+    -p 127.0.0.1:8000:8000 `
     --env-file (Join-Path $RepoRoot ".env") `
+    @LocalDatabase `
     -e POSTGRES_HOST=$PostgresContainer `
     -e POSTGRES_PORT=5432 `
     -e QDRANT_URL="http://${QdrantContainer}:6333" `
     -e QDRANT_API_KEY="" `
-    -e APP_BASE_URL="http://localhost:5173" `
-    -e CORS_ORIGINS="http://localhost:5173,http://127.0.0.1:5173" `
+    -e APP_URL="http://localhost:5173" `
     $ApiImage | Out-Null
 
 if ($LASTEXITCODE -ne 0) { throw "Failed to start $ApiContainer." }
@@ -158,7 +158,7 @@ $healthy = $false
 for ($i = 0; $i -lt 45; $i++) {
     try {
         $resp = Invoke-RestMethod -Uri "http://localhost:8000/health" -TimeoutSec 2 -ErrorAction Stop
-        if ($resp.status -eq "healthy") {
+        if ($resp.postgres -and $resp.qdrant) {
             $healthy = $true
             break
         }
@@ -182,22 +182,26 @@ if (-not $SkipFrontend) {
     $frontendDir = Join-Path $RepoRoot "frontend"
     Push-Location $frontendDir
     try {
-        npm install
-        if ($LASTEXITCODE -ne 0) { throw "npm install failed." }
+        npm ci
+        if ($LASTEXITCODE -ne 0) { throw "npm ci failed." }
     } finally {
         Pop-Location
     }
 
-    # Stop any previous Vite process on port 5173 so we start fresh
+    # Only restart this checkout's Vite process. Never terminate another service on the port.
     $existingVite = Get-NetTCPConnection -LocalPort 5173 -State Listen -ErrorAction SilentlyContinue
     if ($existingVite) {
-        $existingVite | Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object {
-            Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue
+        foreach ($processId in ($existingVite.OwningProcess | Select-Object -Unique)) {
+            $process = Get-CimInstance Win32_Process -Filter "ProcessId=$processId"
+            if ($process.Name -ne "node.exe" -or $process.CommandLine -notlike "*$frontendDir*node_modules*vite*") {
+                throw "Port 5173 is already in use by another process."
+            }
+            Stop-Process -Id $processId -ErrorAction Stop
         }
         Start-Sleep -Milliseconds 500
     }
 
-    Start-Process powershell -ArgumentList "-NoExit", "-Command", "Set-Location '$frontendDir'; npm run dev"
+    Start-Process -FilePath "npm.cmd" -ArgumentList "run", "dev", "--", "--port", "5173", "--strictPort" -WorkingDirectory $frontendDir -WindowStyle Hidden
 }
 
 Write-Host "`n============================================================" -ForegroundColor Green

@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useRef, useCallback, useEffect, useMemo } from 'react';
-import { ToastNotification } from '../components/common/ToastNotification';
-import { AuthTransition } from '../components/common/AuthTransition';
+import { ToastNotification } from '../components/ToastNotification';
+import { AuthTransition } from '../components/AuthTransition';
 
 const ToastContext = createContext(null);
 
@@ -30,6 +30,7 @@ export const ToastProvider = ({ children }) => {
     }, durationMs);
   }, []);
 
+  // Login awaits this promise. Resolve any previous transition before replacing its timer.
   const runTransition = useCallback((message, durationMs = 1100) => {
     if (transitionTimerRef.current) {
       clearTimeout(transitionTimerRef.current);

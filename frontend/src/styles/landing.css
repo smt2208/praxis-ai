@@ -231,3 +231,17 @@
     text-align: center;
   }
 }
+
+.hero-title { font-size: clamp(2.4rem, 6vw, 4.5rem); text-wrap: balance; }
+.hero-description { text-wrap: pretty; max-width: 620px; }
+.hero-ctas button { min-height: 48px; padding-inline: 24px; }
+.swarm-card-icon, .feature-item-header svg { color: var(--primary); }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
+@media (max-width: 600px) {
+  .navbar { padding: 12px; }
+  .nav-actions, .nav-brand { gap: 6px; }
+  .nav-actions .btn { padding-inline: 9px; }
+  .hero-section { padding: 64px 20px 48px; }
+  .swarm-grid, .feature-cards { grid-template-columns: 1fr; }
+  .footer { flex-wrap: wrap; justify-content: center; }
+}

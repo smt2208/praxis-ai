@@ -4,7 +4,7 @@ set -e  # Exit immediately on any error
 echo "🚀 Starting deployment..."
 
 echo "📦 Building new Docker image..."
-docker build -t praxis-backend .
+docker build -t praxis-backend ./backend
 
 echo "🛑 Stopping and removing old container..."
 docker stop praxis-api-container || true
@@ -23,17 +23,15 @@ echo "🧹 Pruning unused Docker images..."
 docker image prune -f
 
 echo "⏳ Waiting for container to start..."
-sleep 5
+for attempt in {1..45}; do
+  if docker exec praxis-api-container python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)" 2>/dev/null; then
+    echo "Backend is healthy."
+    docker logs --tail 50 praxis-api-container
+    exit 0
+  fi
+  sleep 2
+done
 
-STATUS=$(docker inspect --format='{{.State.Status}}' praxis-api-container 2>/dev/null)
-echo "Container status: $STATUS"
-
-if [ "$STATUS" != "running" ]; then
-  echo "❌ Container failed to start! Showing logs..."
-  docker logs praxis-api-container
-  exit 1
-fi
-
-echo "✅ Deployment complete! Showing recent logs..."
-echo "------------------------------------------------"
+echo "Backend health check failed."
 docker logs --tail 50 praxis-api-container
+exit 1

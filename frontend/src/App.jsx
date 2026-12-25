@@ -2,19 +2,19 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
-import { Navbar } from './components/common/Navbar';
-import { HeroSection } from './components/landing/HeroSection';
-import { ArchitectureShowcase } from './components/landing/ArchitectureShowcase';
-import { FeatureGrid } from './components/landing/FeatureGrid';
-import { Footer } from './components/landing/Footer';
-import { AuthModal } from './components/auth/AuthModal';
-import { VerifyEmailPage } from './components/auth/VerifyEmailPage';
-import { ResetPasswordPage } from './components/auth/ResetPasswordPage';
-import { Sidebar } from './components/chat/Sidebar';
-import { ChatWindow } from './components/chat/ChatWindow';
-import { ServerOfflineModal } from './components/common/ServerOfflineModal';
-import { useConversations } from './hooks/useConversations';
-import { api } from './services/api';
+import { Navbar } from './components/Navbar';
+import { HeroSection } from './features/landing/HeroSection';
+import { ArchitectureShowcase } from './features/landing/ArchitectureShowcase';
+import { FeatureGrid } from './features/landing/FeatureGrid';
+import { Footer } from './features/landing/Footer';
+import { AuthModal } from './features/auth/AuthModal';
+import { VerifyEmailPage } from './features/auth/VerifyEmailPage';
+import { ResetPasswordPage } from './features/auth/ResetPasswordPage';
+import { Sidebar } from './features/chat/Sidebar';
+import { ChatWindow } from './features/chat/ChatWindow';
+import { ServerOfflineModal } from './components/ServerOfflineModal';
+import { useConversations } from './features/chat/useConversations';
+import { api } from './api/client';
 
 import './styles/index.css';
 import './styles/landing.css';
@@ -78,7 +78,6 @@ const MainLayout = () => {
     );
   }
 
-  // ─── If authenticated → always go straight to the chat workspace ───
   if (isAuthenticated) {
     const handleSelectConv = (id) => {
       selectConversation(id);
@@ -111,7 +110,6 @@ const MainLayout = () => {
     );
   }
 
-  // ─── Not authenticated → show the landing page ───
   return (
     <div className="landing-page">
       <Navbar
@@ -153,10 +151,9 @@ export default function App() {
     checkServerHealth();
   }, [checkServerHealth]);
 
-  // Don't render anything until we know the server status
+  // Check backend readiness before mounting the providers that restore a session.
   if (!serverChecked) return null;
 
-  // Show offline modal on top of (or instead of) the app
   if (serverOffline) {
     return (
       <ThemeProvider>
@@ -165,10 +162,9 @@ export default function App() {
     );
   }
 
-  // Evaluate path inside App rather than at module import time
+  // Email links must work even when the browser has no active session.
   const currentPath = window.location.pathname;
 
-  // Render the password reset page for users arriving from the reset email link
   if (currentPath === '/reset-password') {
     return (
       <ThemeProvider>
@@ -182,7 +178,6 @@ export default function App() {
     );
   }
 
-  // Render the email verification page for users arriving from the email link
   if (currentPath === '/verify-email') {
     return (
       <ThemeProvider>

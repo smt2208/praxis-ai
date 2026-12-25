@@ -4,9 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "praxis-ai"
-version = "1.1.0"
-description = "Stateless Hierarchical Multi-Agent AI Workspace API"
-requires-python = ">=3.11"
+version = "2.0.0"
+description = "Praxis AI workspace and specialist orchestration API"
+requires-python = ">=3.12"
+
+[tool.setuptools.packages.find]
+where = ["backend"]
+
+[tool.setuptools.package-data]
+app = ["templates/*.html", "db/migrations/*.sql"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -17,9 +23,9 @@ filterwarnings = [
 ]
 
 [tool.ruff]
-target-version = "py311"
-line-length = 120
-src = ["app", "tests"]
+target-version = "py312"
+line-length = 88
+src = ["backend/app"]
 
 [tool.ruff.lint]
 select = [
@@ -27,7 +33,7 @@ select = [
     "W",    # pycodestyle warnings
     "F",    # pyflakes
     "I",    # isort
-    "UP",   # pyupgrade (modern Python 3.11+ idioms)
+    "UP",   # pyupgrade (modern Python 3.12+ idioms)
     "B",    # flake8-bugbear
     "SIM",  # flake8-simplify
     "RUF",  # Ruff-specific rules (including RUF006 dangling tasks)
@@ -41,9 +47,9 @@ ignore = [
 known-first-party = ["app"]
 
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.12"
 warn_return_any = false
 warn_unused_configs = true
 ignore_missing_imports = true
 check_untyped_defs = true
-files = ["app"]
+files = ["backend/app"]

@@ -1,22 +1,7 @@
-/**
- * frontend/src/utils/imageCompressor.js
- *
- * Utility to compress image files before sending them to the backend.
- *
- * Strategy:
- *  - Images ≤ SIZE_THRESHOLD_MB are passed through untouched (fast path).
- *  - Larger images are drawn onto a Canvas capped at MAX_DIMENSION px on the
- *    longest side, then re-encoded as JPEG at JPEG_QUALITY.
- *  - Always returns a base64 data-URI string (same shape as FileReader output).
- *
- * Usage:
- *   import { compressImage } from '../utils/imageCompressor';
- *   const b64 = await compressImage(file);
- */
-
-const SIZE_THRESHOLD_BYTES = 1 * 1024 * 1024; // 1 MB — compress anything above this
-const MAX_DIMENSION = 1280;                     // px — longest side cap after compression
-const JPEG_QUALITY = 0.82;                      // 0–1 JPEG quality (82% is visually lossless)
+// Chat accepts data URLs. Resize large images before including them in the JSON request.
+const SIZE_THRESHOLD_BYTES = 1 * 1024 * 1024;
+const MAX_DIMENSION = 1280;
+const JPEG_QUALITY = 0.82;
 const OUTPUT_MIME = 'image/jpeg';
 
 /**
@@ -30,7 +15,6 @@ export async function compressImage(file) {
     throw new Error('Not a valid image file.');
   }
 
-  // Fast path — small image, return as-is
   if (file.size <= SIZE_THRESHOLD_BYTES) {
     return _readAsDataURL(file);
   }
@@ -53,7 +37,7 @@ export async function compressImage(file) {
 
         const compressed = canvas.toDataURL(OUTPUT_MIME, JPEG_QUALITY);
 
-        // Safety: if Canvas somehow produced a larger output, return original
+        // Re-encoding an already optimized file can increase its size.
         const compressedBytes = _dataURIBytes(compressed);
         if (compressedBytes >= file.size) {
           _readAsDataURL(file).then(resolve).catch(reject);
@@ -71,7 +55,7 @@ export async function compressImage(file) {
 
     img.onerror = () => {
       URL.revokeObjectURL(objectUrl);
-      // Fallback: return uncompressed
+      // Let the server validate files this browser cannot decode.
       _readAsDataURL(file).then(resolve).catch(reject);
     };
 
@@ -89,9 +73,6 @@ export async function compressImages(files) {
   return Promise.all(files.map((f) => compressImage(f)));
 }
 
-// ---------------------------------------------------------------------------
-// Internal helpers
-// ---------------------------------------------------------------------------
 
 function _scaledDimensions(w, h) {
   if (w <= MAX_DIMENSION && h <= MAX_DIMENSION) return { width: w, height: h };

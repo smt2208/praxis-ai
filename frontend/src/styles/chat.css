@@ -1159,3 +1159,24 @@
   font-size: 0.85rem;
 }
 
+
+.sources {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  font-size: .9rem;
+  overflow-wrap: anywhere;
+}
+.sources summary { cursor: pointer; font-weight: 600; }
+.sources ol { padding: 10px 0 0 20px; }
+.sources li { margin-block: 5px; }
+.sources a, .message-content a { color: var(--primary); text-decoration: underline; }
+.message-content-wrapper { min-width: 0; overflow-wrap: anywhere; }
+.message-content :is(table, pre) { display: block; overflow-x: auto; max-width: 100%; }
+.chat-workspace { height: 100dvh; }
+.chat-textarea { font-size: 1rem; }
+@media (max-width: 640px) {
+  .chat-input-area { padding-bottom: max(12px, env(safe-area-inset-bottom)); }
+  .message-bubble { padding-inline: 12px; gap: 8px; }
+}
