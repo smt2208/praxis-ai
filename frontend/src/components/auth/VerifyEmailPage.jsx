@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CheckCircle, XCircle, Loader2 } from 'lucide-react';
 import { api } from '../../services/api';
 
@@ -12,6 +12,7 @@ import { api } from '../../services/api';
 export const VerifyEmailPage = ({ onGoToLogin }) => {
   const [status, setStatus] = useState('loading'); // 'loading' | 'success' | 'error'
   const [message, setMessage] = useState('');
+  const verificationStarted = useRef(false);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -23,6 +24,9 @@ export const VerifyEmailPage = ({ onGoToLogin }) => {
       return;
     }
 
+    // Strict Mode replays effects in development. The first POST consumes the token.
+    if (verificationStarted.current) return;
+    verificationStarted.current = true;
     api.verifyEmail(token)
       .then(() => {
         setStatus('success');
