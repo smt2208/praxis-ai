@@ -4,17 +4,14 @@ app/routers/memory.py
 Endpoints for managing long-term memory settings and clearing user memory.
 """
 import asyncio
-import logging
 
 import asyncpg
 from fastapi import APIRouter, Depends, status
 
-from app.core.dependencies import get_current_user, get_pool
 from app.db.users import set_memory_enabled
+from app.integrations.memory import delete_all_memories
+from app.routers.dependencies import get_current_user, get_pool
 from app.schemas.memory import MemoryToggleRequest
-from app.services.memory import delete_all_memories
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/memory", tags=["Memory"])
 

@@ -1,19 +1,27 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-
-const ThemeContext = createContext(null);
+import { useState } from 'react';
+import { ThemeContext } from './hooks';
 
 export const ThemeProvider = ({ children }) => {
-  const [theme, setTheme] = useState(() => {
-    return localStorage.getItem('praxis-theme') || 'dark';
-  });
-
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('praxis-theme', theme);
-  }, [theme]);
+  const [theme, setTheme] = useState(document.documentElement.dataset.theme || 'light');
 
   const toggleTheme = () => {
-    setTheme(prev => prev === 'dark' ? 'light' : 'dark');
+    const next = theme === 'dark' ? 'light' : 'dark';
+    const applyTheme = () => {
+      document.documentElement.dataset.theme = next;
+      document.documentElement.style.colorScheme = next;
+      setTheme(next);
+    };
+
+    if (document.startViewTransition && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      document.startViewTransition(applyTheme);
+    } else {
+      applyTheme();
+    }
+    try {
+      localStorage.setItem('praxis-theme', next);
+    } catch {
+      // Keep the current tab usable when storage is unavailable.
+    }
   };
 
   return (
@@ -21,10 +29,4 @@ export const ThemeProvider = ({ children }) => {
       {children}
     </ThemeContext.Provider>
   );
-};
-
-export const useTheme = () => {
-  const context = useContext(ThemeContext);
-  if (!context) throw new Error('useTheme must be used within ThemeProvider');
-  return context;
 };

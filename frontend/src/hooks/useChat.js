@@ -1,77 +1,72 @@
-import { useState, useRef, useCallback } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../services/api';
 
-/**
- * useChat
- *
- * Manages chat message state, sending via POST /api/v1/chat, and retry logic.
- */
-export function useChat({ scrollToBottom, onConversationCreated, onRefreshConversations }) {
+export function useChat({ conversationId, onConversationCreated, onRefreshConversations }) {
   const [messages, setMessages] = useState([]);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState(null);
   const [lastFailedMessage, setLastFailedMessage] = useState(null);
+  const activeId = useRef(conversationId);
+  const pending = useRef(null);
 
-  const isSendingRef = useRef(false);
-  const localConvIdRef = useRef(null); // synchronous — avoids React state lag
-
-  const setConversationId = useCallback((id) => {
-    localConvIdRef.current = id || null;
-  }, []);
+  useEffect(() => {
+    // Creating the first conversation preserves the optimistic user message.
+    if (activeId.current === conversationId) return;
+    activeId.current = conversationId;
+    pending.current = null;
+    setSending(false);
+    setLastFailedMessage(null);
+    setMessages([]);
+  }, [conversationId]);
 
   const ensureActiveConversation = useCallback(async () => {
-    if (localConvIdRef.current) return localConvIdRef.current;
+    if (activeId.current) return activeId.current;
 
-    const newConv = await api.createConversation('New Conversation');
-    const newId = newConv.conversation_id;
-    localConvIdRef.current = newId;
-    if (onConversationCreated) onConversationCreated(newId);
-    return newId;
+    const { conversation_id: id } = await api.createConversation('New Conversation');
+    if (!activeId.current) {
+      activeId.current = id;
+      onConversationCreated?.(id);
+    }
+    return id;
   }, [onConversationCreated]);
 
-  const doSend = async (text, images = []) => {
+  const doSend = async (text, images = [], retry = false) => {
+    if (pending.current) return;
+    const turn = { text, images };
+    pending.current = turn;
     setError(null);
     setLastFailedMessage(null);
-    setMessages((prev) => [...prev, { role: 'user', content: text, images }]);
     setSending(true);
-    isSendingRef.current = true;
+    if (!retry) {
+      setMessages((prev) => [...prev, { role: 'user', content: text, images }]);
+    }
 
     try {
-      const activeId = await ensureActiveConversation();
-      const data = await api.sendMessage(activeId, text, images);
-
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: 'assistant',
-          content: data?.answer || '',
-          route_taken: data?.route || '',
-        },
-      ]);
-      scrollToBottom?.();
-
+      const id = await ensureActiveConversation();
+      if (pending.current !== turn) return;
+      const reply = await api.sendMessage(id, text, images);
+      // A response may arrive after the user selected a different conversation.
+      if (pending.current === turn) {
+        setMessages((prev) => [...prev, reply]);
+      }
       if (onRefreshConversations) setTimeout(onRefreshConversations, 1000);
     } catch (err) {
-      setError(err.message || 'Something went wrong. Please try again.');
-      setLastFailedMessage({ text, images });
+      if (pending.current === turn) {
+        setError(err.message || 'Could not send message. Please try again.');
+        setLastFailedMessage(turn);
+      }
     } finally {
-      setSending(false);
-      isSendingRef.current = false;
+      if (pending.current === turn) {
+        pending.current = null;
+        setSending(false);
+      }
     }
   };
 
-  const handleRetry = async () => {
-    if (!lastFailedMessage || sending) return;
-    const { text, images } =
-      typeof lastFailedMessage === 'object'
-        ? lastFailedMessage
-        : { text: lastFailedMessage, images: [] };
-    setMessages((prev) => {
-      const last = prev[prev.length - 1];
-      if (last?.role === 'user' && last.content === text) return prev.slice(0, -1);
-      return prev;
-    });
-    await doSend(text, images);
+  const handleRetry = () => {
+    if (lastFailedMessage) {
+      return doSend(lastFailedMessage.text, lastFailedMessage.images, true);
+    }
   };
 
   return {
@@ -81,9 +76,8 @@ export function useChat({ scrollToBottom, onConversationCreated, onRefreshConver
     error,
     setError,
     lastFailedMessage,
-    isSendingRef,
+    pending,
     ensureActiveConversation,
-    setConversationId,
     doSend,
     handleRetry,
   };

@@ -1,62 +1,25 @@
-import React from 'react';
-import { ArrowRight, ShieldCheck, Zap, BookOpenCheck } from 'lucide-react';
-import { useAuth } from '../../context/AuthContext';
+import { ArrowDown, ArrowRight } from 'lucide-react';
+import { Landscape } from './Landscape';
 
-export const HeroSection = ({ onOpenAuth, onGoToChat }) => {
-  const { isAuthenticated } = useAuth();
-
-   return (
-    <section className="hero-section">
-      <h1 className="hero-title">
-        Supercharge Your Thinking with <span className="gradient-text">Praxis</span>
-      </h1>
-
-      <p className="hero-description">
-        An intelligent AI workspace built to help you write, research, analyze complex 
-        documents, and get accurate answers, powered by a team of specialized AI experts.
-      </p>
-
-      <div className="hero-ctas">
-        {isAuthenticated ? (
-          <button className="btn btn-primary" style={{ padding: '14px 28px', fontSize: '1.05rem' }} onClick={onGoToChat}>
-            <span>Start Chatting Now</span>
-            <ArrowRight size={20} />
-          </button>
-        ) : (
-          <>
-            <button
-              className="btn btn-primary"
-              style={{ padding: '14px 28px', fontSize: '1.05rem' }}
-              onClick={() => onOpenAuth('register')}
-            >
-              <span>Try Praxis Free</span>
-              <ArrowRight size={20} />
-            </button>
-            <button
-              className="btn btn-secondary"
-              style={{ padding: '14px 28px', fontSize: '1.05rem' }}
-              onClick={() => onOpenAuth('login')}
-            >
-              <span>Sign In</span>
-            </button>
-          </>
-        )}
+export const HeroSection = ({ onOpenAuth, offline }) => (
+  <section className="hero-section">
+    <Landscape />
+    <div className="hero-copy">
+      <h1>Your research, <em>in focus.</em></h1>
+      <p>Ask questions about your files, explore the web, and turn academic sources into clear answers in one AI workspace.</p>
+      <div className="hero-actions">
+        <button className="btn btn-primary" onClick={() => onOpenAuth('register')}>
+          Try Praxis free <ArrowRight size={18} />
+        </button>
+        <a href="#examples" className="btn btn-secondary">
+          See examples <ArrowDown size={17} />
+        </a>
       </div>
-
-      <div style={{ marginTop: '48px', display: 'flex', gap: '32px', color: 'var(--text-dim)', fontSize: '0.9rem', flexWrap: 'wrap', justifyContent: 'center' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <Zap size={18} style={{ color: '#38bdf8' }} />
-          <span>Lightning Fast & Factual</span>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <ShieldCheck size={18} style={{ color: '#34d399' }} />
-          <span>Private & Secure Workspace</span>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <BookOpenCheck size={18} style={{ color: '#818cf8' }} />
-          <span>Chat with Any Document</span>
-        </div>
-      </div>
-    </section>
-  );
-};
+      {offline && (
+        <button className="offline-link" onClick={() => onOpenAuth('offline')}>
+          <span className="status-dot" /> Server offline · Connection options
+        </button>
+      )}
+    </div>
+  </section>
+);

@@ -1,42 +1,18 @@
-import React from 'react';
-import { LogIn, UserPlus, LogOut, MessageSquare } from 'lucide-react';
-import { useAuth } from '../../context/AuthContext';
+import { ThemeToggle } from './ThemeToggle';
+import { Brand } from './Brand';
 
-export const Navbar = ({ onOpenAuth, onGoToChat }) => {
-  const { isAuthenticated, logout } = useAuth();
-
-  return (
-    <header className="navbar">
-      <a href="#" className="nav-brand" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-        <img src="/logo.png" alt="Praxis Logo" style={{ width: 28, height: 28, borderRadius: '6px', objectFit: 'contain' }} />
-        <span>Praxis</span>
-      </a>
-
-      <div className="nav-actions">
-        {isAuthenticated ? (
-          <>
-            <button className="btn btn-primary" onClick={onGoToChat}>
-              <MessageSquare size={18} />
-              <span>Launch Workspace</span>
-            </button>
-            <button className="btn btn-secondary" onClick={() => logout(false)}>
-              <LogOut size={18} />
-              <span>Logout</span>
-            </button>
-          </>
-        ) : (
-          <>
-            <button className="btn btn-secondary" onClick={() => onOpenAuth('login')}>
-              <LogIn size={18} />
-              <span>Sign In</span>
-            </button>
-            <button className="btn btn-primary" onClick={() => onOpenAuth('register')}>
-              <UserPlus size={18} />
-              <span>Get Started</span>
-            </button>
-          </>
-        )}
-      </div>
-    </header>
-  );
-};
+export const Navbar = ({ onOpenAuth }) => (
+  <header className="navbar page-width">
+    <a href="#top"><Brand /></a>
+    <nav aria-label="Main">
+      <a href="#features">Features</a>
+      <a href="#examples">Examples</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+    <div className="nav-actions">
+      <ThemeToggle />
+      <button className="btn btn-quiet" onClick={() => onOpenAuth('login')}>Sign in</button>
+      <button className="btn btn-primary" onClick={() => onOpenAuth('register')}>Get started</button>
+    </div>
+  </header>
+);

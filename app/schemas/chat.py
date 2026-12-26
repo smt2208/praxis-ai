@@ -11,7 +11,7 @@ from app.schemas.common import UUIDStr
 
 
 class ChatRequest(BaseModel):
-    """Payload for sending a chat message."""
+    """Input for a single chat turn."""
 
     conversation_id: UUIDStr = Field(description="UUID of the conversation thread.")
     message: str = Field(default="", description="User query text. Can be empty if images are provided.")
@@ -22,15 +22,8 @@ class ChatRequest(BaseModel):
     )
 
 
-class ChatResponse(BaseModel):
-    """Response payload returned by the chat endpoint."""
-
-    answer: str = Field(description="Assistant markdown response.")
-    route: str = Field(description="Specialist agent route that handled the request.")
-
-
 class MessageResponse(BaseModel):
-    """Historical message representation returned by conversation history endpoints."""
+    """A completed chat message, also used in conversation history."""
 
     role: str = Field(description="Message author role: 'user', 'assistant', or 'system'.")
     content: str = Field(description="Raw markdown message content.")

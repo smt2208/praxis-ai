@@ -4,6 +4,7 @@ app/schemas/conversations.py
 Conversation list and create models.
 """
 from datetime import datetime
+
 from pydantic import BaseModel
 
 

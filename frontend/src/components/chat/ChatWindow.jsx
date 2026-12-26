@@ -20,19 +20,6 @@ export const ChatWindow = ({
   const [attachmentsPanelOpen, setAttachmentsPanelOpen] = useState(false);
 
   const messagesEndRef = useRef(null);
-  const messagesContainerRef = useRef(null);
-
-  const isNearBottom = useCallback(() => {
-    const el = messagesContainerRef.current;
-    if (!el) return true;
-    return el.scrollHeight - el.scrollTop - el.clientHeight < 150;
-  }, []);
-
-  const scrollToBottom = useCallback(() => {
-    if (isNearBottom()) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-    }
-  }, [isNearBottom]);
 
   const {
     messages,
@@ -41,20 +28,15 @@ export const ChatWindow = ({
     error,
     setError,
     lastFailedMessage,
-    isSendingRef,
-    setConversationId,
+    pending,
     ensureActiveConversation,
     doSend,
     handleRetry,
   } = useChat({
-    scrollToBottom,
+    conversationId,
     onConversationCreated: onSelectActiveConv,
     onRefreshConversations,
   });
-
-  useEffect(() => {
-    setConversationId(conversationId);
-  }, [conversationId, setConversationId]);
 
   const {
     ingesting,
@@ -79,7 +61,7 @@ export const ChatWindow = ({
 
   const { loadingHistory } = useConversationHistory({
     conversationId,
-    isSendingRef,
+    pending,
     setMessages,
     setActiveFiles,
     clearImages,
@@ -87,10 +69,19 @@ export const ChatWindow = ({
     onResetConversation: handleResetConversation,
   });
 
-  // Auto-open the attachments panel whenever a doc finishes ingesting
+  useEffect(() => {
+    if (!attachmentsPanelOpen) return;
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape' && !event.target.closest('dialog')) setAttachmentsPanelOpen(false);
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => document.removeEventListener('keydown', closeOnEscape);
+  }, [attachmentsPanelOpen]);
+
+  // Keep the composer in view on narrow screens after an upload.
   const prevIngestingRef = useRef(false);
   useEffect(() => {
-    if (prevIngestingRef.current && !ingesting && activeFiles.length > 0) {
+    if (prevIngestingRef.current && !ingesting && activeFiles.length > 0 && window.innerWidth > 1100) {
       setAttachmentsPanelOpen(true);
     }
     prevIngestingRef.current = ingesting;
@@ -110,7 +101,6 @@ export const ChatWindow = ({
 
     setInputMessage('');
     clearImages();
-    setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 50);
     await doSend(text, imgs);
   }, [inputMessage, selectedImages, sending, clearImages, doSend]);
 
@@ -122,11 +112,12 @@ export const ChatWindow = ({
     [messages]
   );
 
+  const isEmpty = !loadingHistory && !messages.length && !error && !sending;
   const hasAttachments = activeFiles.length > 0 || sentImages.length > 0 || ingesting;
 
   return (
     <div className="chat-window-shell">
-      <main className="chat-main">
+      <main className={`chat-main${isEmpty ? ' new-conversation' : ''}`}>
         <ChatHeader
           activeTitle={activeTitle}
           sidebarOpen={sidebarOpen}
@@ -136,22 +127,24 @@ export const ChatWindow = ({
           hasAttachments={hasAttachments}
         />
 
-        <MessageList
-          messages={messages}
-          loadingHistory={loadingHistory}
-          sending={sending}
-          error={error}
-          lastFailedMessage={lastFailedMessage}
-          onRetry={handleRetry}
-          messagesContainerRef={messagesContainerRef}
-          messagesEndRef={messagesEndRef}
-        />
+        {!isEmpty && (
+          <MessageList
+            messages={messages}
+            loadingHistory={loadingHistory}
+            sending={sending}
+            error={error}
+            lastFailedMessage={lastFailedMessage}
+            onRetry={handleRetry}
+            messagesEndRef={messagesEndRef}
+          />
+        )}
 
         <ChatComposer
+          isEmpty={isEmpty}
           inputMessage={inputMessage}
           onInputChange={setInputMessage}
           onSend={handleSend}
-          sending={sending}
+          sending={sending || loadingHistory}
           ingesting={ingesting}
           uploadingFileName={uploadingFileName}
           selectedImages={selectedImages}

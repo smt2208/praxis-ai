@@ -1,9 +1,11 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useToast } from '../context/hooks';
 import { api } from '../services/api';
 
 const ACTIVE_CONV_KEY = 'praxis_active_conv_id';
 
 export function useConversations({ isAuthenticated, loading }) {
+  const { showToast } = useToast();
   const [conversations, setConversations] = useState([]);
   const [activeConvId, setActiveConvId] = useState(() => {
     try {
@@ -83,6 +85,7 @@ export function useConversations({ isAuthenticated, loading }) {
     async (convId) => {
       try {
         await api.deleteConversation(convId);
+        showToast('Conversation deleted.');
         setConversations((prev) =>
           prev.filter((c) => (c.conversation_id || c.id) !== convId)
         );
@@ -90,10 +93,10 @@ export function useConversations({ isAuthenticated, loading }) {
           selectConversation(null);
         }
       } catch (err) {
-        console.error('Failed to delete conversation:', err);
+        showToast(err.message || 'Could not delete the conversation.', 'error');
       }
     },
-    [activeConvId, selectConversation]
+    [activeConvId, selectConversation, showToast]
   );
 
   const activeTitle = useMemo(

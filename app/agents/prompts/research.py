@@ -30,7 +30,7 @@ Synthesize multi-domain research findings into an executive-grade, peer-review-q
 
 REQUIRED MARKDOWN STRUCTURE:
 
-# 🔬 Deep Research Report: {query}
+# 🔬 Deep Research Report: <research topic>
 
 > [!NOTE]
 > Executive Overview & Scope

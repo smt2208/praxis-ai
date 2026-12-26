@@ -33,8 +33,8 @@ export const MemorySettingsTab = ({ initialEnabled, onToggleMemory, onClearMemor
   return (
     <div className="settings-memory-panel">
       <div>
-        <h3 className="settings-section-title">Long-Term Memory</h3>
-        <p className="settings-section-subtitle settings-section-subtitle-lg">
+        <h3>Long-Term Memory</h3>
+        <p className="settings-section-subtitle">
           Praxis remembers facts about your preferences and projects across chat sessions to give
           tailored responses.
         </p>
@@ -53,12 +53,13 @@ export const MemorySettingsTab = ({ initialEnabled, onToggleMemory, onClearMemor
         <button
           type="button"
           role="switch"
+          aria-label="Long-term memory"
           aria-checked={memoryEnabled}
           disabled={togglingMem}
           onClick={handleToggleMemory}
           className={`settings-switch${memoryEnabled ? ' enabled' : ''}`}
         >
-          <div className="settings-switch-thumb" />
+          <span className="settings-switch-thumb" />
         </button>
       </div>
 
@@ -74,7 +75,6 @@ export const MemorySettingsTab = ({ initialEnabled, onToggleMemory, onClearMemor
           <button
             type="button"
             onClick={() => setConfirmClear(true)}
-            className="settings-danger-btn"
           >
             <Trash2 size={15} /> Clear All Memories
           </button>
@@ -87,7 +87,6 @@ export const MemorySettingsTab = ({ initialEnabled, onToggleMemory, onClearMemor
               type="button"
               disabled={clearingMem}
               onClick={handleClearMemory}
-              className="settings-confirm-delete-btn"
             >
               {clearingMem ? 'Clearing...' : 'Yes, Delete All'}
             </button>

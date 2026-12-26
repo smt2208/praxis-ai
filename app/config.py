@@ -66,6 +66,7 @@ class Settings(BaseSettings):
     max_upload_bytes: int = Field(default=20 * 1024 * 1024, ge=1024)
     max_download_bytes: int = Field(default=50 * 1024 * 1024, ge=1024)
     max_images_per_message: int = Field(default=5, ge=1, le=10)
+    max_tool_calls_per_turn: int = Field(default=6, ge=1, le=12)
     max_research_iterations: int = Field(default=3, ge=1, le=10)
 
     # ── Web Search Providers (LangGraph Web Search Subgraph) ──────────────────

@@ -6,9 +6,9 @@ System health and readiness probes for load balancers and orchestrators.
 import asyncpg
 from fastapi import APIRouter, Depends, Response, status
 
-from app.core.dependencies import get_pool
+from app.integrations.vector_store import check_qdrant_health
+from app.routers.dependencies import get_pool
 from app.schemas.health import HealthResponse
-from app.services.vector_store import check_qdrant_health
 
 router = APIRouter(tags=["System"])
 

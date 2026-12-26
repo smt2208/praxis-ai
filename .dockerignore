@@ -1,0 +1,7 @@
+# Only backend files belong in the API build context.
+*
+!requirements.txt
+!app/
+app/**/__pycache__/
+app/**/*.pyc
+**/.env*

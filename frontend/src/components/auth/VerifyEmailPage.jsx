@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { CheckCircle, XCircle, Loader2 } from 'lucide-react';
 import { api } from '../../services/api';
 
@@ -35,63 +35,20 @@ export const VerifyEmailPage = ({ onGoToLogin }) => {
   }, []);
 
   return (
-    <div style={{
-      display: 'flex',
-      flexDirection: 'column',
-      alignItems: 'center',
-      justifyContent: 'center',
-      minHeight: '100vh',
-      background: 'var(--bg-base)',
-      padding: '24px',
-    }}>
-      <div style={{
-        background: 'var(--bg-elevated)',
-        border: '1px solid var(--border-color)',
-        borderRadius: 'var(--radius-xl)',
-        padding: '48px 40px',
-        maxWidth: '440px',
-        width: '100%',
-        textAlign: 'center',
-        boxShadow: '0 20px 50px rgba(0,0,0,0.2)',
-      }}>
-        {status === 'loading' && (
-          <>
-            <Loader2 size={48} style={{ color: 'var(--primary)', animation: 'spin 1s linear infinite', marginBottom: '16px' }} />
-            <h2 style={{ color: 'var(--text-main)', marginBottom: '8px' }}>Verifying your email…</h2>
-            <p style={{ color: 'var(--text-muted)', fontSize: '14px' }}>Just a moment.</p>
-          </>
-        )}
-
-        {status === 'success' && (
-          <>
-            <CheckCircle size={48} style={{ color: 'var(--accent-emerald)', marginBottom: '16px' }} />
-            <h2 style={{ color: 'var(--text-main)', marginBottom: '8px' }}>Email Verified!</h2>
-            <p style={{ color: 'var(--text-muted)', fontSize: '14px', marginBottom: '28px' }}>{message}</p>
-            <button
-              onClick={onGoToLogin}
-              className="btn btn-primary"
-              style={{ padding: '10px 28px' }}
-            >
-              Go to Login
-            </button>
-          </>
-        )}
-
-        {status === 'error' && (
-          <>
-            <XCircle size={48} style={{ color: 'var(--accent-rose)', marginBottom: '16px' }} />
-            <h2 style={{ color: 'var(--text-main)', marginBottom: '8px' }}>Verification Failed</h2>
-            <p style={{ color: 'var(--text-muted)', fontSize: '14px', marginBottom: '28px' }}>{message}</p>
-            <button
-              onClick={onGoToLogin}
-              className="btn btn-secondary"
-              style={{ padding: '10px 28px' }}
-            >
-              Go to Login
-            </button>
-          </>
+    <main className="auth-page">
+      <div className="auth-card auth-status" aria-live="polite">
+        {status === 'loading' && <Loader2 size={36} className="spin-icon" />}
+        {status === 'success' && <CheckCircle size={36} className="success-icon" />}
+        {status === 'error' && <XCircle size={36} className="error-icon" />}
+        <h1>
+          {status === 'loading' ? 'Verifying your email…'
+            : status === 'success' ? 'Email verified' : 'Verification failed'}
+        </h1>
+        {message && <p>{message}</p>}
+        {status !== 'loading' && (
+          <button onClick={onGoToLogin} className="btn btn-primary">Return to Praxis</button>
         )}
       </div>
-    </div>
+    </main>
   );
 };

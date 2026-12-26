@@ -9,17 +9,12 @@ Conversation management endpoints:
   DELETE /api/v1/conversations/{id}                → delete conversation and related vector data
 """
 import asyncpg
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends
 
-from app.core.dependencies import get_current_user, get_pool
-from app.db.conversations import (
-    create_conversation,
-    get_conversations_by_user,
-    prune_empty_conversations,
-    verify_conversation_ownership,
-)
+from app.db.conversations import create_conversation, get_conversations_by_user, prune_empty_conversations
 from app.db.documents import get_conversation_documents
 from app.db.messages import get_history
+from app.routers.dependencies import get_current_user, get_pool, require_conversation_owner
 from app.schemas.chat import MessageResponse
 from app.schemas.conversations import (
     ConversationCreateRequest,
@@ -40,7 +35,7 @@ async def list_conversations(
 ):
     """Return all conversations belonging to the authenticated user."""
     rows = await get_conversations_by_user(pool, current_user["id"])
-    # Prune stale empty conversations asynchronously so GET remains read-only
+    # Let the client receive the list before pruning abandoned conversations.
     background_tasks.add_task(prune_empty_conversations, pool, current_user["id"])
     items = [
         ConversationListItem(
@@ -72,9 +67,7 @@ async def get_messages(
     current_user: dict = Depends(get_current_user),
 ):
     """Fetch the message history for a conversation (must belong to the user)."""
-    owns = await verify_conversation_ownership(pool, conversation_id, current_user["id"])
-    if not owns:
-        raise HTTPException(status_code=404, detail="Conversation not found.")
+    await require_conversation_owner(pool, conversation_id, current_user["id"])
     rows = await get_history(pool, conversation_id, limit=50)
     result = []
     for r in rows:
@@ -98,9 +91,7 @@ async def get_documents(
     current_user: dict = Depends(get_current_user),
 ):
     """Fetch filenames of ingested documents for a conversation."""
-    owns = await verify_conversation_ownership(pool, conversation_id, current_user["id"])
-    if not owns:
-        raise HTTPException(status_code=404, detail="Conversation not found.")
+    await require_conversation_owner(pool, conversation_id, current_user["id"])
     return await get_conversation_documents(pool, conversation_id)
 
 
@@ -110,16 +101,8 @@ async def delete_conv(
     pool: asyncpg.Pool = Depends(get_pool),
     current_user: dict = Depends(get_current_user),
 ):
-    """
-    Delete a conversation, all associated message records, and vector embeddings.
-
-    Executes a two-phase cleanup:
-      1. Purges all associated document chunks from Qdrant vector database to avoid orphaned vectors.
-      2. Deletes the Postgres conversation row, cascading to delete all associated messages.
-    """
-    owns = await verify_conversation_ownership(pool, conversation_id, current_user["id"])
-    if not owns:
-        raise HTTPException(status_code=404, detail="Conversation not found.")
+    """Attempt vector and image cleanup before cascading the PostgreSQL deletion."""
+    await require_conversation_owner(pool, conversation_id, current_user["id"])
 
     await delete_conversation_with_assets(pool, conversation_id, current_user["id"])
 

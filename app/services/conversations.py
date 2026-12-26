@@ -4,15 +4,12 @@ app/services/conversations.py
 Conversation lifecycle service coordinating PostgreSQL, Qdrant, and S3 cleanup.
 """
 import asyncio
-import logging
 
 import asyncpg
 
 from app.db.conversations import delete_conversation
-from app.services.storage import delete_conversation_s3_images
-from app.services.vector_store import delete_conversation_chunks
-
-logger = logging.getLogger(__name__)
+from app.integrations.image_storage import delete_conversation_s3_images
+from app.integrations.vector_store import delete_conversation_chunks
 
 
 async def delete_conversation_with_assets(

@@ -1,10 +1,11 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { AuthProvider, useAuth } from './context/AuthContext';
+import { useState, useEffect, useCallback } from 'react';
+import { AuthProvider } from './context/AuthContext';
+import { useAuth } from './context/hooks';
 import { ThemeProvider } from './context/ThemeContext';
 import { ToastProvider } from './context/ToastContext';
 import { Navbar } from './components/common/Navbar';
 import { HeroSection } from './components/landing/HeroSection';
-import { ArchitectureShowcase } from './components/landing/ArchitectureShowcase';
+import { ResearchExamples } from './components/landing/ResearchExamples';
 import { FeatureGrid } from './components/landing/FeatureGrid';
 import { Footer } from './components/landing/Footer';
 import { AuthModal } from './components/auth/AuthModal';
@@ -12,6 +13,7 @@ import { VerifyEmailPage } from './components/auth/VerifyEmailPage';
 import { ResetPasswordPage } from './components/auth/ResetPasswordPage';
 import { Sidebar } from './components/chat/Sidebar';
 import { ChatWindow } from './components/chat/ChatWindow';
+import { AuthTransition } from './components/common/AuthTransition';
 import { ServerOfflineModal } from './components/common/ServerOfflineModal';
 import { useConversations } from './hooks/useConversations';
 import { api } from './services/api';
@@ -23,9 +25,6 @@ import './styles/chat.css';
 
 const MainLayout = () => {
   const { isAuthenticated, loading } = useAuth();
-  const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [authModalTab, setAuthModalTab] = useState('login');
-
   const {
     conversations,
     activeConvId,
@@ -63,22 +62,8 @@ const MainLayout = () => {
     } catch {}
   }, []);
 
-  const handleOpenAuth = (tab = 'login') => {
-    setAuthModalTab(tab);
-    setAuthModalOpen(true);
-  };
+  if (loading) return <AuthTransition message="Loading your workspace…" />;
 
-  if (loading) {
-    return (
-      <div className="app-loading">
-        <img src="/logo.png" alt="Praxis" style={{ width: 44, height: 44, borderRadius: 12 }} />
-        <div className="app-loading-ring" />
-        <p className="app-loading-text">Loading Praxis...</p>
-      </div>
-    );
-  }
-
-  // ─── If authenticated → always go straight to the chat workspace ───
   if (isAuthenticated) {
     const handleSelectConv = (id) => {
       selectConversation(id);
@@ -93,7 +78,10 @@ const MainLayout = () => {
           conversations={conversations}
           activeConvId={activeConvId}
           onSelectConv={handleSelectConv}
-          onNewConv={createNewConversation}
+          onNewConv={() => {
+            createNewConversation();
+            if (window.innerWidth <= 768) handleCloseSidebar();
+          }}
           onDeleteConv={deleteConversation}
           isOpen={sidebarOpen}
           onToggleSidebar={handleToggleSidebar}
@@ -111,98 +99,62 @@ const MainLayout = () => {
     );
   }
 
-  // ─── Not authenticated → show the landing page ───
-  return (
-    <div className="landing-page">
-      <Navbar
-        onOpenAuth={handleOpenAuth}
-        onGoToChat={() => handleOpenAuth('register')}
-      />
-
-      <main>
-        <HeroSection
-          onOpenAuth={handleOpenAuth}
-          onGoToChat={() => handleOpenAuth('register')}
-        />
-        <ArchitectureShowcase />
-        <FeatureGrid />
-      </main>
-
-      <Footer />
-
-      <AuthModal
-        isOpen={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
-        initialTab={authModalTab}
-      />
-    </div>
-  );
+  return <LandingPage />;
 };
 
-export default function App() {
-  const [serverOffline, setServerOffline] = useState(false);
-  const [serverChecked, setServerChecked] = useState(false);
+function LandingPage({ offline = false, onRetry }) {
+  const [authTab, setAuthTab] = useState(null);
+  const close = () => setAuthTab(null);
 
+  return (
+    <div className="landing-page" id="top">
+      <Navbar onOpenAuth={setAuthTab} />
+      <main>
+        <HeroSection onOpenAuth={setAuthTab} offline={offline} />
+        <FeatureGrid />
+        <ResearchExamples />
+      </main>
+      <Footer />
+      {authTab && (offline
+        ? <ServerOfflineModal onRetry={onRetry} onClose={close} />
+        : <AuthModal onClose={close} initialTab={authTab} />
+      )}
+    </div>
+  );
+}
+
+function AppContent() {
+  const [healthy, setHealthy] = useState(null);
   const checkServerHealth = useCallback(async () => {
-    const healthy = await api.checkHealth();
-    setServerOffline(!healthy);
-    setServerChecked(true);
+    setHealthy(await api.checkHealth());
   }, []);
 
   useEffect(() => {
     checkServerHealth();
   }, [checkServerHealth]);
 
-  // Don't render anything until we know the server status
-  if (!serverChecked) return null;
-
-  // Show offline modal on top of (or instead of) the app
-  if (serverOffline) {
-    return (
-      <ThemeProvider>
-        <ServerOfflineModal onRetry={checkServerHealth} />
-      </ThemeProvider>
-    );
-  }
-
-  // Evaluate path inside App rather than at module import time
+  if (healthy === null) return <AuthTransition message="Connecting to Praxis…" />;
   const currentPath = window.location.pathname;
-
-  // Render the password reset page for users arriving from the reset email link
-  if (currentPath === '/reset-password') {
-    return (
-      <ThemeProvider>
-        <ResetPasswordPage
-          onGoToLogin={() => {
-            window.history.pushState({}, '', '/');
-            window.location.reload();
-          }}
-        />
-      </ThemeProvider>
-    );
+  if (!healthy) {
+    if (currentPath === '/reset-password' || currentPath === '/verify-email') {
+      return <ServerOfflineModal onRetry={checkServerHealth} />;
+    }
+    return <LandingPage offline onRetry={checkServerHealth} />;
   }
 
-  // Render the email verification page for users arriving from the email link
-  if (currentPath === '/verify-email') {
-    return (
-      <ThemeProvider>
-        <VerifyEmailPage
-          onGoToLogin={() => {
-            window.history.pushState({}, '', '/');
-            window.location.reload();
-          }}
-        />
-      </ThemeProvider>
-    );
-  }
+  const goHome = () => window.location.assign('/');
+  if (currentPath === '/reset-password') return <ResetPasswordPage onGoToLogin={goHome} />;
+  if (currentPath === '/verify-email') return <VerifyEmailPage onGoToLogin={goHome} />;
 
   return (
-    <ThemeProvider>
-      <ToastProvider>
-        <AuthProvider>
-          <MainLayout />
-        </AuthProvider>
-      </ToastProvider>
-    </ThemeProvider>
+    <ToastProvider>
+      <AuthProvider>
+        <MainLayout />
+      </AuthProvider>
+    </ToastProvider>
   );
+}
+
+export default function App() {
+  return <ThemeProvider><AppContent /></ThemeProvider>;
 }

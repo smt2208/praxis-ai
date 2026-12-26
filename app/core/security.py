@@ -18,7 +18,6 @@ from jose import JWTError, jwt
 
 from app.config import get_settings
 
-
 # --- Password helpers --------------------------------------------------
 
 def hash_password(plain: str) -> str:

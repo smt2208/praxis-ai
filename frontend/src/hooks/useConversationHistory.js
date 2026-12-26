@@ -7,7 +7,7 @@ import { api } from '../services/api';
  */
 export function useConversationHistory({
   conversationId,
-  isSendingRef,
+  pending,
   setMessages,
   setActiveFiles,
   clearImages,
@@ -19,7 +19,7 @@ export function useConversationHistory({
   useEffect(() => {
     setError(null);
 
-    if (isSendingRef.current) return;
+    if (pending.current) return;
 
     if (!conversationId) {
       setMessages([]);
@@ -57,7 +57,7 @@ export function useConversationHistory({
     };
   }, [
     conversationId,
-    isSendingRef,
+    pending,
     setMessages,
     setActiveFiles,
     clearImages,

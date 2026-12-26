@@ -1,9 +1,63 @@
-"""
-app/agents/context.py
+"""Prepare messages and context for the orchestrator and workflows."""
+from datetime import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-Shared prompt and conversation context builders used across all agent teams.
-Constructs history summaries, document context gates, image context, and user profile blocks.
-"""
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+
+
+def format_current_time(user_tz: str | None = None) -> str:
+    """Use the server's local time when the client's timezone is absent or invalid."""
+    if user_tz:
+        try:
+            now = datetime.now(ZoneInfo(user_tz))
+            return f"{now:%A, %B %d, %Y %H:%M:%S} ({user_tz} Time)"
+        except (ValueError, ZoneInfoNotFoundError):
+            pass
+    return datetime.now().strftime("%A, %B %d, %Y %H:%M:%S")
+
+
+def history_to_messages(history: list[dict]) -> list[BaseMessage]:
+    """Convert stored messages without adding the latest query or user context."""
+    messages: list[BaseMessage] = []
+    for row in history:
+        role = row.get("role")
+        content = row.get("content", "")
+        if role == "user":
+            messages.append(HumanMessage(content=content))
+        elif role == "system":
+            messages.append(SystemMessage(content=content))
+        else:
+            messages.append(AIMessage(content=content))
+    return messages
+
+
+def build_image_history_context(history: list[dict]) -> str:
+    """Include at most five recent image summaries or upload counts from earlier turns."""
+    summaries: list[str] = []
+    for message in history:
+        metadata = message.get("metadata") or {}
+        if metadata.get("image_summaries"):
+            summaries.extend(metadata["image_summaries"])
+        elif metadata.get("image_count") and message.get("role") == "user":
+            summaries.append(f"User uploaded {metadata['image_count']} image(s) in a previous turn.")
+
+    if not summaries:
+        return ""
+    return "PREVIOUS IMAGE CONTEXT:\n" + "\n".join(f"- {item}" for item in summaries[-5:])
+
+
+def text_content(content: str | list, *, separator: str = "") -> str:
+    """Read visible text from plain or multimodal messages, excluding tool and image blocks."""
+    if isinstance(content, str):
+        return content
+
+    parts = []
+    for block in content:
+        if isinstance(block, str):
+            parts.append(block)
+        elif isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str):
+            parts.append(block["text"])
+    return separator.join(parts)
 
 
 def format_history(history: list, last_n: int = 8, max_chars_per_msg: int = 500) -> str:
@@ -35,16 +89,7 @@ def format_history(history: list, last_n: int = 8, max_chars_per_msg: int = 500)
             role = getattr(m, "type", "human").upper()
             content = getattr(m, "content", "")
 
-        # Handle LangChain multimodal content (list of content blocks)
-        if isinstance(content, list):
-            text_parts = []
-            for block in content:
-                if isinstance(block, dict) and block.get("type") == "text":
-                    text_parts.append(block.get("text", ""))
-                elif isinstance(block, str):
-                    text_parts.append(block)
-            content = " ".join(text_parts)
-
+        content = text_content(content or "", separator=" ")
         if not content:
             continue
 
@@ -55,39 +100,6 @@ def format_history(history: list, last_n: int = 8, max_chars_per_msg: int = 500)
         formatted.append(f"{role}: {content}")
 
     return "\n".join(formatted)
-
-
-def build_doc_context(has_documents: bool) -> str:
-    """
-    Build the document-awareness context string injected into the CEO router prompt.
-    """
-    if has_documents:
-        return (
-            "CONTEXT: The user has attached document(s) to this chat session. "
-            "Route to `knowledge_team` ONLY IF the user's question asks about, "
-            "summarizes, extracts from, or references the contents of the uploaded files. "
-            "For general questions, news, coding, math, or web search queries that do NOT "
-            "depend on the uploaded files, route to `general` or `research_team`."
-        )
-    return "CONTEXT: No documents are attached to this conversation. Do NOT route to `knowledge_team`."
-
-
-def build_image_context(has_images: bool, count: int = 0, has_documents: bool = False) -> str:
-    """
-    Build the image-awareness context string injected into the CEO router prompt.
-    Includes multi-modal guidance when both images and documents are present.
-    """
-    if has_images and has_documents:
-        return (
-            f"IMAGE CONTEXT: The user has attached {count} image(s) and documents are uploaded in this conversation. "
-            "Route to `vision_agent`. The vision agent will receive document context to answer questions referencing both."
-        )
-    if has_images:
-        return (
-            f"IMAGE CONTEXT: The user has attached {count} image(s) to this message. "
-            "Route to `vision_agent` for visual analysis, image description, diagram understanding, or OCR."
-        )
-    return "IMAGE CONTEXT: No images are attached to this message."
 
 
 def build_user_profile_context(user_row: dict | None) -> str:

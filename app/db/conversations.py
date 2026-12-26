@@ -73,7 +73,7 @@ async def verify_conversation_ownership(pool: asyncpg.Pool, conversation_id: str
 async def get_conversation_has_documents(pool: asyncpg.Pool, conversation_id: str) -> bool:
     """
     Return True if the conversation has ever had at least one document ingested.
-    Used by the CEO as a hard gate before routing to knowledge_team.
+    The chat router requires this flag for document Q&A.
     """
     row = await pool.fetchrow(
         "SELECT has_documents FROM conversations WHERE id = $1",

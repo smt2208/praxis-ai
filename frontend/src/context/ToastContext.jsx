@@ -1,89 +1,21 @@
-import React, { createContext, useContext, useState, useRef, useCallback, useEffect, useMemo } from 'react';
+import { useState, useRef, useCallback, useMemo } from 'react';
 import { ToastNotification } from '../components/common/ToastNotification';
-import { AuthTransition } from '../components/common/AuthTransition';
-
-const ToastContext = createContext(null);
+import { ToastContext } from './hooks';
 
 export const ToastProvider = ({ children }) => {
   const [toast, setToast] = useState(null);
-  const [transition, setTransition] = useState(null);
-  const toastTimerRef = useRef(null);
-  const transitionTimerRef = useRef(null);
-  const transitionResolveRef = useRef(null);
-
-  const clearToast = useCallback(() => {
-    if (toastTimerRef.current) {
-      clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = null;
-    }
-    setToast(null);
+  const nextId = useRef(0);
+  const clearToast = useCallback(() => setToast(null), []);
+  const showToast = useCallback((message, type = 'success', durationMs) => {
+    const duration = durationMs ?? (type === 'error' ? 6500 : 3800);
+    setToast({ id: ++nextId.current, message, type, duration });
   }, []);
-
-  const showToast = useCallback((message, type = 'success', durationMs = 3500) => {
-    if (toastTimerRef.current) {
-      clearTimeout(toastTimerRef.current);
-    }
-    setToast({ message, type });
-    toastTimerRef.current = setTimeout(() => {
-      toastTimerRef.current = null;
-      setToast(null);
-    }, durationMs);
-  }, []);
-
-  const runTransition = useCallback((message, durationMs = 1100) => {
-    if (transitionTimerRef.current) {
-      clearTimeout(transitionTimerRef.current);
-      transitionTimerRef.current = null;
-    }
-    if (transitionResolveRef.current) {
-      transitionResolveRef.current();
-      transitionResolveRef.current = null;
-    }
-
-    return new Promise((resolve) => {
-      transitionResolveRef.current = resolve;
-      setTransition({ message });
-      transitionTimerRef.current = setTimeout(() => {
-        transitionTimerRef.current = null;
-        transitionResolveRef.current = null;
-        setTransition(null);
-        resolve();
-      }, durationMs);
-    });
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current) {
-        clearTimeout(toastTimerRef.current);
-      }
-      if (transitionTimerRef.current) {
-        clearTimeout(transitionTimerRef.current);
-      }
-      if (transitionResolveRef.current) {
-        transitionResolveRef.current();
-      }
-    };
-  }, []);
-
-  const value = useMemo(
-    () => ({ showToast, clearToast, runTransition }),
-    [showToast, clearToast, runTransition]
-  );
+  const value = useMemo(() => ({ showToast, clearToast }), [showToast, clearToast]);
 
   return (
     <ToastContext.Provider value={value}>
-      <ToastNotification toast={toast} onClose={clearToast} />
-      {transition && <AuthTransition message={transition.message} />}
       {children}
+      {toast && <ToastNotification key={toast.id} toast={toast} onClose={clearToast} />}
     </ToastContext.Provider>
   );
-};
-
-export const useToast = () => {
-  const context = useContext(ToastContext);
-  if (!context) {
-    throw new Error('useToast must be used within a ToastProvider');
-  }
-  return context;
 };

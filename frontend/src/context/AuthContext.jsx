@@ -1,11 +1,9 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { api } from '../services/api';
-import { useToast } from './ToastContext';
-
-const AuthContext = createContext(null);
+import { AuthContext, useToast } from './hooks';
 
 export const AuthProvider = ({ children }) => {
-  const { showToast, runTransition } = useToast();
+  const { showToast } = useToast();
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState('');
@@ -57,10 +55,8 @@ export const AuthProvider = ({ children }) => {
         const userData = await api.getCurrentUser();
         const displayName = userData.full_name || userData.email?.split('@')[0] || 'there';
 
-        await runTransition(`Welcome back, ${displayName} ✨`, 1150);
-
         setUser(userData);
-        showToast(`Workspace ready, ${displayName}!`, 'login');
+        showToast(`Welcome back, ${displayName}.`);
         return { success: true };
       } catch (err) {
         const msg = err.message || 'Login failed';
@@ -68,7 +64,7 @@ export const AuthProvider = ({ children }) => {
         return { success: false, error: msg };
       }
     },
-    [runTransition, showToast]
+    [showToast]
   );
 
   const register = useCallback(
@@ -87,10 +83,8 @@ export const AuthProvider = ({ children }) => {
         const userData = await api.getCurrentUser();
         const displayName = userData.full_name || userData.email?.split('@')[0] || 'there';
 
-        await runTransition(`Welcome to Praxis, ${displayName} 🚀`, 1200);
-
         setUser(userData);
-        showToast('Your AI workspace is ready!', 'register');
+        showToast(`Welcome to Praxis, ${displayName}.`);
         return { success: true };
       } catch (err) {
         const msg = err.message || 'Registration failed';
@@ -98,7 +92,7 @@ export const AuthProvider = ({ children }) => {
         return { success: false, error: msg };
       }
     },
-    [logoutLocally, runTransition, showToast]
+    [logoutLocally, showToast]
   );
 
   const logout = useCallback(
@@ -112,12 +106,10 @@ export const AuthProvider = ({ children }) => {
         }
       }
 
-      await runTransition('Signing you out...', 800);
-
       logoutLocally();
-      showToast('Signed out. See you soon! 👋', 'logout');
+      showToast('You’ve signed out.', 'logout');
     },
-    [logoutLocally, runTransition, showToast]
+    [logoutLocally, showToast]
   );
 
   const updateProfile = useCallback(
@@ -125,7 +117,7 @@ export const AuthProvider = ({ children }) => {
       try {
         await api.updateProfile(profileData);
         setUser((prev) => (prev ? { ...prev, ...profileData } : prev));
-        showToast('Profile updated successfully.');
+        showToast('Profile saved.');
         return { success: true };
       } catch (err) {
         const msg = err.message || 'Failed to update profile';
@@ -182,12 +174,4 @@ export const AuthProvider = ({ children }) => {
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
-};
-
-export const useAuth = () => {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error('useAuth must be used within an AuthProvider');
-  }
-  return context;
 };

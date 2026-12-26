@@ -2,7 +2,7 @@
 app/db/documents.py
 
 Document tracking queries for PostgreSQL (conversation_documents table).
-Vector store cleanup lives in app/services/vector_store.py.
+Vector store cleanup lives in app/integrations/vector_store.py.
 """
 import asyncpg
 

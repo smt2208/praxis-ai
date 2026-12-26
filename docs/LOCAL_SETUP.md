@@ -1,166 +1,56 @@
-# Praxis AI — Local Development Setup Guide (Windows + Docker Desktop)
+# Local Praxis workspace
 
-Step-by-step instructions to run **Praxis AI** locally using **Docker Desktop** (PostgreSQL + Qdrant), **FastAPI**, and **React (Vite)**.
+Use Git, PowerShell and Docker Desktop with Linux containers and Compose v2.20 or newer. The images include Python 3.11 and Node 22. Host Python and Node installations are optional.
 
----
+## First setup
 
-## Prerequisites
-
-- **Docker Desktop** (running)
-- **Python 3.11 – 3.13** (recommended: 3.11 or 3.12; avoid 3.14 until prebuilt wheels exist for `asyncpg`, `fastembed`, and `pymupdf`)
-- **Node.js 18+** & `npm`
-- **OpenAI API Key** (required)
-
----
-
-## Step 1: Start PostgreSQL & Qdrant in Docker Desktop
-
-Run the following in PowerShell:
+Use a local `.env` in the repository root. Only copy the example if the file is missing.
 
 ```powershell
-# 1. Start PostgreSQL 16 (with persistent volume)
-docker run -d `
-  --name praxis-postgres `
-  -e POSTGRES_USER=postgres `
-  -e POSTGRES_PASSWORD=postgres `
-  -e POSTGRES_DB=praxis `
-  -p 5432:5432 `
-  -v praxis_pgdata:/var/lib/postgresql/data `
-  postgres:16-alpine
-
-# 2. Start Qdrant (REST API on 6333, Dashboard at http://localhost:6333/dashboard)
-docker run -d `
-  --name praxis-qdrant `
-  -p 6333:6333 `
-  -p 6334:6334 `
-  -v praxis_qdrant:/qdrant/storage `
-  qdrant/qdrant:latest
+if (-not (Test-Path -LiteralPath .env)) { Copy-Item -LiteralPath .env.example -Destination .env }
 ```
 
-Verify both containers are running:
+- Set `POSTGRES_USER`, `POSTGRES_PASSWORD` and `POSTGRES_DB` before the first database start. Pick a strong local password. The PostgreSQL volume retains these initial credentials across restarts.
+- Set a unique `SECRET_KEY` and a working `OPENAI_API_KEY`. Registration requires a verification email, so configure `RESEND_API_KEY` and a verified sender for new accounts.
+- Leave unused optional provider keys blank. OpenAI, email, search, cloud parsing and S3 use real services when configured. Local PostgreSQL and Qdrant store separate data from other environments.
+- Keep both `.env` files private. Compose supplies the browser with only `VITE_API_BASE_URL`. If you run Vite outside Docker, copy `frontend/.env.example` to `frontend/.env` for the same browser address.
+
+## Run the stack
+
+From the repository root, use this command for normal startup after the changes reach `origin/dev`.
 
 ```powershell
-docker ps --filter "name=praxis-"
+.\deploy-local.ps1
 ```
 
-> **Note:** You do not need to create tables or Qdrant collections manually. FastAPI automatically runs idempotent SQL migrations (`app/db/migrations/schema.py`) on startup, and Qdrant/Mem0 create collections on first use.
+The launcher fetches `origin/dev`, switches to local `dev` and fast-forwards it. It stops if the working tree is dirty or local `dev` contains commits absent from the remote. It never stashes changes or resets your branch. It then builds the application images and starts all four services in the background. The first build can take several minutes.
 
----
-
-## Step 2: Configure `.env`
-
-Create or update `.env` in the project root (based on `.env.example`):
-
-```env
-# ── Server & Runtime ──────────────────────────────────────────────────────────
-API_HOST=0.0.0.0
-API_PORT=8000
-API_RELOAD=true
-APP_BASE_URL=http://localhost:5173
-CORS_ORIGINS=http://localhost:5173
-
-# ── Authentication & Security (JWT) ───────────────────────────────────────────
-SECRET_KEY=local-dev-secret-key-change-this-to-a-long-random-string
-ALGORITHM=HS256
-ACCESS_TOKEN_EXPIRE_MINUTES=30
-REFRESH_TOKEN_EXPIRE_DAYS=7
-
-# ── PostgreSQL (Step 1 Docker Container) ──────────────────────────────────────
-POSTGRES_USER=postgres
-POSTGRES_PASSWORD=postgres
-POSTGRES_HOST=localhost
-POSTGRES_PORT=5432
-POSTGRES_DB=praxis
-
-# ── Qdrant (Step 1 Docker Container — leave API key empty locally) ────────────
-QDRANT_URL=http://localhost:6333
-QDRANT_API_KEY=
-QDRANT_COLLECTION_NAME=praxis_documents
-
-# ── AI Providers (OPENAI_API_KEY is required) ─────────────────────────────────
-OPENAI_API_KEY=sk-proj-your-openai-api-key
-DEFAULT_MODEL=gpt-5.4-mini-2026-03-17
-FAST_MODEL=gpt-5.4-nano
-EMBEDDING_MODEL=text-embedding-3-small
-SPARSE_MODEL=Qdrant/bm25
-MEM0_COLLECTION_NAME=praxis_memories
-
-# ── Web Search (Optional — set at least one for web_search) ───────────────────
-TAVILY_API_KEY=
-FIRECRAWL_API_KEY=
-EXA_API_KEY=
-
-# ── Optional Services (graceful fallback when empty) ──────────────────────────
-LLAMA_CLOUD_API_KEY=
-RESEND_API_KEY=
-AWS_S3_BUCKET=
-LANGCHAIN_TRACING_V2=false
-```
-
----
-
-## Step 3: Set Up Python & Start the Backend
+To run a feature branch before merging, or to include uncommitted edits, use the current files without switching branches.
 
 ```powershell
-cd e:\Personal_Running-projects\praxis-ai
-
-# Create a fresh virtual environment with Python 3.12 (or 3.11 / 3.13)
-Remove-Item -Recurse -Force .venv -ErrorAction SilentlyContinue
-& "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe" -m venv .venv
-
-# Activate and install dependencies
-.\.venv\Scripts\Activate.ps1
-pip install --upgrade pip
-pip install -r requirements.txt
-
-# Start the FastAPI server
-python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+.\deploy-local.ps1 -SkipPull
 ```
 
-Verify the backend is healthy:
-- **Health check:** `http://localhost:8000/health` → `{"status":"healthy","database":"ok","qdrant":"ok"}`
-- **Swagger UI:** `http://localhost:8000/docs`
-- **Qdrant Dashboard:** `http://localhost:6333/dashboard`
+Run again after source changes to rebuild the affected image layers. Use `-NoCache` to rebuild without the Docker cache or `-SkipFrontend` to start only the API and its databases.
 
----
+| Service | Local address |
+| --- | --- |
+| Praxis | http://localhost:5173 |
+| FastAPI | http://localhost:8000/docs |
+| API readiness | http://localhost:8000/health |
+| PostgreSQL | `127.0.0.1:5433` by default |
+| Qdrant | http://localhost:6333/dashboard and gRPC on `127.0.0.1:6334` |
 
-## Step 4: Start the React Frontend
+The services bind to loopback. To change the host PostgreSQL port, edit `POSTGRES_PORT` in `.env` and rerun the launcher. The API container always uses `postgres:5432` and `http://qdrant:6333` internally. It runs schema migrations at startup. The application creates Qdrant collections when needed.
 
-In a **second PowerShell terminal**:
+## Inspect and stop
 
 ```powershell
-cd e:\Personal_Running-projects\praxis-ai\frontend
-npm install
-npm run dev
+docker compose -f compose.local.yaml ps
+docker compose -f compose.local.yaml logs --tail 60 backend frontend
+docker compose -f compose.local.yaml down
 ```
 
-Open `http://localhost:5173`. In dev mode, `frontend/src/services/http.js` automatically targets `http://localhost:8000` (no frontend `.env` is required).
+The stop command preserves the `praxis-local_postgres_data` and `praxis-local_qdrant_data` volumes. To bring up just the databases for host development, run `docker compose -f compose.local.yaml up -d --wait postgres qdrant`.
 
----
-
-## Step 5: Verify a Local Test Account (Without Resend)
-
-Login requires `is_verified = TRUE`. If `RESEND_API_KEY` is left empty locally, register a user in the UI and then mark it verified directly in PostgreSQL:
-
-```powershell
-docker exec -it praxis-postgres psql -U postgres -d praxis -c "UPDATE users SET is_verified = TRUE, verification_token = NULL WHERE email = 'your@email.com';"
-```
-
----
-
-## Everyday Start / Stop Commands
-
-```powershell
-# Stop Docker containers when finished
-docker stop praxis-postgres praxis-qdrant
-
-# Start them again next session (volumes preserve all data)
-docker start praxis-postgres praxis-qdrant
-```
-
-### Reset Local Data (Fresh Slate)
-
-```powershell
-docker rm -f praxis-postgres praxis-qdrant
-docker volume rm praxis_pgdata praxis_qdrant
-```
+A failed readiness check leaves the services available for inspection. Check `ps` and the failing service's logs, then rerun the launcher after correcting the issue.

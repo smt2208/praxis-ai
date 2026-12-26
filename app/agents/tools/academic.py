@@ -15,7 +15,7 @@ from app.core.http_client import get_http_client
 # ArXiv Tool (LangChain Official Community Integration)
 # ---------------------------------------------------------------------------
 
-arxiv_tool = ArxivQueryRun(
+arxiv_search_tool = ArxivQueryRun(
     name="arxiv_search",
     description=(
         "Search academic papers on arXiv. Use for computer science, physics, mathematics, "
@@ -58,11 +58,11 @@ async def _search_pubmed_async(query: str) -> str:
             authors = ", ".join(a.get("name", "") for a in item.get("authors", [])[:3])
             results.append(f"Title: {title}\nPMID: {pmid}\nDate: {pubdate}\nAuthors: {authors}")
         return "\n\n---\n\n".join(results)
-    except Exception as e:
-        return f"PubMed search failed: {e}"
+    except Exception:
+        return "PubMed search is unavailable."
 
 
-pubmed_tool = StructuredTool.from_function(
+pubmed_search_tool = StructuredTool.from_function(
     coroutine=_search_pubmed_async,
     name="pubmed_search",
     description=(
