@@ -41,7 +41,7 @@ Run again after source changes to rebuild the affected image layers. Use `-NoCac
 | PostgreSQL | `127.0.0.1:5433` by default |
 | Qdrant | http://localhost:6333/dashboard and gRPC on `127.0.0.1:6334` |
 
-The services bind to loopback. To change the host PostgreSQL port, edit `POSTGRES_PORT` in `.env` and rerun the launcher. The API container always uses `postgres:5432` and `http://qdrant:6333` internally. It runs schema migrations at startup. The application creates Qdrant collections when needed.
+The services bind to loopback. Compose uses `PRAXIS_POSTGRES_HOST_PORT` (default 5433) independently of any system-wide `POSTGRES_PORT`. To change the published port, set both values in `.env` to the same free port and rerun the launcher. The API container always uses `postgres:5432` and `http://qdrant:6333` internally. It runs schema migrations at startup. The application creates Qdrant collections when needed.
 
 ## Inspect and stop
 
