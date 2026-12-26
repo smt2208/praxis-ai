@@ -1,14 +1,14 @@
 # Praxis 🧠
 
-**Praxis** is a production-grade, hierarchical Multi-Agent AI Platform built with **FastAPI**, **LangGraph**, **PostgreSQL (asyncpg)**, and **Qdrant**. It delivers real-time **Server-Sent Events (SSE) streaming**, **Enterprise Document RAG (CRAG)**, **Multimodal Vision Intelligence**, and **Deep Multi-Domain Academic Research**.
+**Praxis** is a chat application built with **FastAPI**, **LangGraph**, **PostgreSQL (asyncpg)** and **Qdrant**. It supports document retrieval, web search, visual analysis and academic research.
 
-Operating like a digital organization, a top-level **LangGraph CEO Orchestrator** analyzes user queries, evaluates conversation state, and coordinates specialized departments (**Enterprise Knowledge Team**, **Deep Research Team**, **General Web Agent**, **Multimodal Vision Agent**, or **Conversational Follow-Up Agent**) with support for concurrent multi-department fan-out and unified response synthesis.
+The central orchestrator can answer directly or combine several tools in one turn. It can inspect attached images, consult private documents and compare findings with public research before returning one complete JSON message.
 
 ---
 
 ## 🏗 Architecture & Flow
 
-The backend operates on a fully stateless, asynchronous execution model. Conversation state, session tokens, and message history are persisted in **PostgreSQL** and loaded per-request, enabling horizontal auto-scaling with zero session affinity requirements.
+The backend loads conversation history, user preferences and document status from storage on each request. PostgreSQL stores messages and session records. Model clients, rate-limit counters and pending background tasks are local to each worker.
 
 ```mermaid
 flowchart TD
@@ -20,42 +20,29 @@ flowchart TD
 
     %% Components
     User[👤 React 19 Frontend Client]:::client
-    API[⚡ FastAPI Backend - /api/v1/chat/stream]:::api
+    API[⚡ FastAPI Backend - /api/v1/chat]:::api
     DB[(🐘 PostgreSQL Database)]:::db
     Qdrant[(💠 Qdrant Hybrid Vector Store)]:::db
     Tools[(🌐 Web / ArXiv / PubMed / Wikipedia)]:::db
 
-    subgraph LangGraph [🧠 LangGraph Multi-Agent StateGraph]
-        Router{⚡ CEO Router Node}:::agent
-        Knowledge[📚 Knowledge Team - Enterprise RAG]:::agent
-        Research[🔬 Deep Research Team]:::agent
-        General[🌐 General Web Agent]:::agent
-        Vision[👁️ Vision Agent]:::agent
-        FollowUp[💬 Conversational Follow-Up]:::agent
-    end
+    Chat[Chat service]:::api
+    Agent{Central orchestrator}:::agent
+    Docs[Conversation document search]:::agent
+    Research[Deep research]:::agent
 
-    %% Flow
-    User -- "1. Auth & Message (Bearer JWT)" --> API
-    API -- "2. Fetch History & Context (asyncpg)" --> DB
-    API -- "3. Execute StateGraph (custom stream)" --> Router
-    
-    Router -- "Fast-Path (0ms) / Conversational" --> FollowUp
-    Router -- "Document Query (has_docs=True)" --> Knowledge
-    Router -- "Literature / Deep Investigation" --> Research
-    Router -- "General / Real-Time News" --> General
-    Router -- "Image Input (has_images=True)" --> Vision
-
-    Knowledge -.->|Dense + BM25 Retrieval| Qdrant
-    Research -.->|Iterative Academic Queries| Tools
-    General -.->|Real-Time Web Search| Tools
-
-    Knowledge -- "Stream Tokens & Status" --> API
-    Research -- "Stream Report Tokens" --> API
-    General -- "Stream Answer Tokens" --> API
-    Vision -- "Stream Visual Analysis" --> API
-    FollowUp -- "Stream Direct Reply" --> API
-
-    API -- "4. Shielded DB Persistence & SSE Stream" --> User
+    User -->|Authenticated message and optional images| API
+    API --> Chat
+    Chat -->|Load scoped context| DB
+    Chat --> Agent
+    Agent <-->|When files are attached| Docs
+    Docs --> Qdrant
+    Agent <-->|Focused searches| Tools
+    Agent <-->|Multi-step reports| Research
+    Research --> Tools
+    Agent -->|Final answer| Chat
+    Chat -->|Save both messages| DB
+    Chat -->|One assistant message| API
+    API -->|JSON reply| User
 ```
 
 ---
@@ -64,7 +51,7 @@ flowchart TD
 
 ### Backend
 - **Runtime & Web Framework:** Python 3.11+, FastAPI $\ge$ 0.115.0, Uvicorn $\ge$ 0.30.0 (ASGI)
-- **Multi-Agent Orchestration:** LangGraph $\ge$ 0.3.0 (`StateGraph`, conditional edges, `get_stream_writer` custom streaming), LangChain $\ge$ 1.0.0
+- **Multi-Agent Orchestration:** LangGraph $\ge$ 0.3.0 (`StateGraph`, conditional edges, `ainvoke`), LangChain $\ge$ 1.0.0
 - **LLM Providers:** OpenAI API (`gpt-5.4-mini-2026-03-17` for primary reasoning and synthesis, `gpt-5.4-nano` for fast evaluation and query expansion)
 - **Database & Persistence:** PostgreSQL via asynchronous `asyncpg` connection pool with dedicated B-Tree lookup indexes
 - **Vector Search & Retrieval:** Qdrant Client $\ge$ 1.11.0 (Hybrid search: dense 1536-dim OpenAI `text-embedding-3-small` + sparse FastEmbed BM25)
@@ -77,101 +64,74 @@ flowchart TD
 - **Framework & Build Tool:** React 19, Vite 8
 - **Markdown & Rendering:** React Markdown, Remark GFM
 - **Icons & Styling:** Lucide React, Glassmorphic CSS design system with Dark/Light theme toggle
-- **Streaming Client:** Native Fetch API with `ReadableStream` reader, line-buffered W3C SSE parsing, and `AbortController` cancellation
+- The React client uses the Fetch API with JSON requests and automatic token refresh.
 
 ---
 
 ## ✨ Key Capabilities
 
-1. **Native Server-Sent Events (SSE) Streaming:**
-   - Real-time token streaming with live progress status events (*"Searching documents..."* $\to$ *"Analyzing query..."* $\to$ *"Synthesizing..."*).
-   - Starlette client disconnect detection stops wasteful downstream LLM generation.
-   - Connection abortion resilience via `asyncio.shield` ensures assistant replies are safely persisted to PostgreSQL.
+1. **Chat turns**
+   - The client shows a pending indicator until the complete Markdown reply arrives.
+   - PostgreSQL saves both messages in one transaction after successful generation.
 
-2. **Hierarchical Multi-Agent Graph (`app/agents/`):**
-   - **CEO Router (`app/agents/router.py`):** Multi-tier routing strategy:
-     1. *Fast-Path Pattern Matcher (0 ms, zero token cost):* Regex detection for greetings, pleasantries, and explicit reformatting requests.
-     2. *LLM Intent Router:* Structured classification into `knowledge_team`, `research_team`, `general`, `vision_agent`, or `follow_up`.
-     3. *Python Hard Gates:* Safety constraints ensuring document or image teams are only reached when actual assets exist.
-     4. *Crash-Proof Fallback:* In the event of an upstream provider timeout, routes automatically degrade to `general`.
-   - **Enterprise Knowledge Team (`app/agents/teams/knowledge.py`):**
+2. **Multi-tool chat**
+   - The [orchestrator](app/agents/orchestrator.py) can call multiple tools in one batch or use previous findings to make a follow-up lookup.
+   - [Tool selection](app/agents/routing.py) binds document access to the authenticated user and conversation. Simple greetings and unambiguous follow-ups skip tool selection.
+   - **Document Q&A (`app/agents/workflows/document_qa.py`):**
      - Corrective RAG (CRAG) pipeline: resolves ambiguous pronouns against chat history.
      - Multi-query expansion ($3\times$ query variants) with Reciprocal Rank Fusion (RRF) deduplication.
-     - Context evaluation: dynamically skips web fallback when internal documents contain complete context.
-   - **Deep Research Team (`app/agents/teams/research.py`):**
+     - An evidence assessment helps the orchestrator decide whether another source is needed.
+   - **Deep research (`app/agents/workflows/research.py`):**
      - Multi-step research planner generating an actionable checklist.
      - Autonomous tool execution across **ArXiv**, **PubMed (NCBI)**, **Wikipedia**, and live **Web Search**.
-   - **Multimodal Vision Agent (`app/agents/teams/vision.py`):**
+   - **Image analysis (`app/agents/workflows/vision.py`):**
      - Analyzes up to 5 base64 data URI images per prompt for diagram interpretation, visual Q&A, and screenshot OCR.
-     - Automatically integrates document summary/context when documents have been uploaded to the conversation.
+     - The same multimodal model can request document excerpts and public searches while analyzing images.
 
 3. **Production Reliability & Enterprise Security:**
-   - **Memory Cold-Start Warmup:** Pre-warms FastEmbed BM25 models and Mem0 instances on FastAPI lifespan startup to eliminate first-request latency.
-   - **Context Budget Truncation:** Enforces a configurable `max_context_chars` (default 120,000 chars) protecting against OpenAI TPM rate limits.
+   - Startup warms the sparse embedding model, Qdrant and Mem0 independently. An optional warmup failure is logged and can be retried on demand.
+   - The full-document retrieval path caps its assembled context at `max_context_chars` (120,000 by default).
    - **Dual Token Rotation:** 30-minute JWT access tokens combined with 7-day opaque database-backed refresh tokens with single-use rotation.
-   - **Rate Limiting:** IP-based brute-force defenses via Slowapi (5/min for register, 10/min for login, 7/min for streaming chat).
+   - SlowAPI limits requests by authenticated user ID or client IP. Registration and password recovery allow 5/min, login 10/min and chat 7/min.
 
 ---
 
 ## ⚡ Async Architecture
 
-Praxis is designed from the ground up for non-blocking asynchronous execution on the Python `asyncio` event loop:
+The [chat service](app/services/chat.py) loads history, document status and the user profile concurrently. It retrieves enabled memories and waits for the orchestrator’s final answer. PostgreSQL commits both messages before the client receives the answer.
 
-- **Database I/O:** Every database operation in `app/db/` utilizes `asyncpg.Pool` with parameterized queries (`await pool.fetch(...)`, `await pool.execute(...)`). Connection acquisition, schema migrations, and queries never block the thread.
-- **Streaming Pipeline:** The chat stream endpoint returns a Starlette `StreamingResponse` wrapping an asynchronous generator. Events are yielded directly as they are emitted from LangGraph's execution nodes.
-- **CPU & Blocking Offloading:** Operations that would otherwise block the event loop are explicitly offloaded to the default thread pool using `await asyncio.to_thread(...)`:
-  - Bcrypt password hashing and verification in [`app/routers/auth.py`](file:///e:/Running-projects/praxis-ai/app/routers/auth.py).
-  - Synchronous third-party SDK calls (ArXiv client, Wikipedia HTTP calls, Mem0 retrieval).
-  - Background email delivery via Resend SDK.
-- **Cancellation & Shielding:** When a user clicks "Stop Generating" or closes the browser tab, Starlette raises an `asyncio.CancelledError` inside the generator. The `finally:` block in [`app/services/chat_stream.py`](file:///e:/Running-projects/praxis-ai/app/services/chat_stream.py) shields message persistence using `await asyncio.shield(...)`, ensuring that partially generated answers are saved to PostgreSQL without data loss.
+The [auth service](app/services/auth.py) offloads bcrypt work to threads. Document extraction, chunking, embedding and synchronous memory calls also run off the event loop. FastAPI runs scheduled email, image, title and memory tasks after the response.
+
+See the [backend guide](docs/BACKEND_CODEBASE_GUIDE.md) for ownership checks, integration boundaries and extension examples. The [interview guide](docs/INTERVIEW_GUIDE.md) explains the trade-offs behind the design.
 
 ---
 
-## 🌊 Streaming Architecture & Lifecycle
+## Chat request and response
 
-### Request-to-Stream Flow
+Send an authenticated `POST /api/v1/chat` request with a conversation ID and text, up to five images, or both. The optional `X-User-Timezone` header supplies the user's timezone.
 
-```text
-[Client] POST /api/v1/chat/stream
-   │
-   ▼
-[FastAPI Router] app/routers/chat.py
-   ├── 1. Validate payload (rejects empty message + empty images)
-   ├── 2. Verify conversation ownership against authenticated user
-   ├── 3. Fetch history (limit 20), doc status, memory pref, user profile concurrently (asyncio.gather)
-   ├── 4. Save user message to PostgreSQL
-   └── 5. Return StreamingResponse(event_generator, media_type="text/event-stream")
-             │
-             ▼
-[Coordination Service] app/services/chat_stream.py
-   ├── Drives `astream_graph_events(...)`
-   ├── Checks `await request.is_disconnected()` on every tick
-   └── Formats event payloads as W3C SSE: `event: <name>\ndata: <json>\n\n`
-             │
-             ▼
-[LangGraph Orchestrator] app/agents/orchestrator.py
-   ├── Assembles `OrchestratorState`
-   ├── Executes `orchestrator_graph.astream(initial_state, stream_mode="custom")`
-   │      ├── [Node: ceo_router] Emits `agent_start` (ceo) → determines route
-   │      ├── [Conditional Edge: select_route] Branches to target department
-   │      └── [Node: <department>] Emits live `token` and `agent_start` events via `get_stream_writer()`
-   └── Emits `event: done` with route metadata upon graph completion
-             │
-             ▼
-[Stream Finalizer (finally:)]
-   ├── asyncio.shield(save_message(...)) → Persists assistant reply to DB
-   ├── Background Task → Extracts semantic memories (if enabled)
-   └── Background Task → Auto-generates conversation title (if new conversation)
+```json
+{
+  "conversation_id": "550e8400-e29b-41d4-a716-446655440000",
+  "message": "Hello",
+  "images": []
+}
 ```
 
-### W3C SSE Event Protocol
+A successful response uses the same shape as a message in conversation history.
 
-| Event Name | Payload Structure | Description |
-|---|---|---|
-| `agent_start` | `{"agent": "ceo" \| "knowledge_team" \| ..., "message": "Thinking..."}` | Emitted when routing or when a department starts a step. |
-| `token` | `{"agent": "knowledge_team", "content": "chunk"}` | Raw incremental LLM text token. |
-| `done` | `{"route": "knowledge_team"}` | Sent when stream generation successfully completes. |
-| `error` | `{"message": "User-friendly error explanation"}` | Emitted on server exception before terminating. |
+```json
+{
+  "role": "assistant",
+  "content": "Hello! How can I help?",
+  "images": [],
+  "metadata": { "route": "follow_up" }
+}
+```
+
+The API returns `400` for missing input, `404` for an inaccessible conversation and `502` when generation fails or returns no text. Generation failures leave history unchanged. If the connection drops, check history before resending because the server may have completed the turn.
+
+For images, the service stores a brief summary with the answer and attaches uploaded URLs to the user message in the background. Memory extraction runs only when enabled and the conversation has no documents.
 
 ---
 
@@ -180,69 +140,36 @@ Praxis is designed from the ground up for non-blocking asynchronous execution on
 ```text
 praxis-ai/
 ├── app/
-│   ├── main.py                 # FastAPI application factory, CORS, lifespan & error handlers
-│   ├── config.py               # Pydantic Settings loaded from .env (models, DB, keys)
-│   ├── core/                   # Core infrastructure & shared dependencies
-│   │   ├── dependencies.py     # FastAPI Depends: asyncpg pool & JWT current_user
-│   │   ├── security.py         # Bcrypt hashing, JWT access & refresh token lifecycle
-│   │   └── logging.py          # ANSI structured colored logging configuration
-│   ├── db/                     # Modular asyncpg database package
-│   │   ├── connection.py       # Pool lifecycle, DDL schemas & B-Tree indexes
-│   │   ├── users.py            # User account CRUD, verification & extended profile
-│   │   ├── conversations.py    # Conversation CRUD, auto-prune & ownership checks
-│   │   ├── messages.py         # Message history retrieval & insertion
-│   │   ├── documents.py        # Document tracking & Qdrant vector chunk cleanup
-│   │   ├── refresh_tokens.py   # Refresh token storage, rotation & revocation
-│   │   └── __init__.py         # DB export hub
-│   ├── schemas/                # Pydantic DTO validation schemas
-│   │   ├── auth.py             # Auth & user profile request/response schemas
-│   │   ├── chat.py             # ChatRequest & MessageResponse models
-│   │   ├── conversations.py    # Conversation listing & creation models
-│   │   ├── ingest.py           # Document ingestion schemas
-│   │   ├── health.py           # System health check model
-│   │   ├── memory.py           # Long-term memory toggle models
-│   │   └── __init__.py         # Schemas export hub
-│   ├── services/               # Business logic & background processing
-│   │   ├── chat.py             # Auto-title generation service
-│   │   ├── chat_stream.py      # SSE wire protocol formatting & shielded persistence
-│   │   ├── email.py            # Resend transactional email integration
-│   │   ├── ingestion.py        # PDF/DOCX extraction & Qdrant hybrid indexing
-│   │   ├── memory.py           # Mem0 semantic memory extraction & cleanup
-│   │   ├── warmup.py           # Startup pre-warming for FastEmbed & Mem0
-│   │   └── __init__.py         # Services export hub
-│   ├── routers/                # Thin HTTP APIRouters
-│   │   ├── auth.py             # Auth endpoints (/register, /login, /refresh, /me, /reset)
-│   │   ├── chat.py             # SSE Streaming (/chat/stream) endpoint
-│   │   ├── conversations.py    # Conversation CRUD & document attachment endpoints
-│   │   ├── ingest.py           # File & URL document ingestion endpoints
-│   │   ├── health.py           # Health check endpoint (/health)
-│   │   └── memory.py           # Memory preference toggle & deletion endpoints
-│   ├── middleware/             # HTTP middleware
-│   │   ├── rate_limit.py       # Slowapi rate limiting & 429 JSON handler
-│   │   └── request_logging.py  # X-Request-ID propagation & access logging
-│   └── agents/                 # Multi-Agent Architecture
-│       ├── orchestrator.py     # LangGraph StateGraph CEO orchestrator & stream runner
-│       ├── router.py           # Fast-path regex matcher & structured LLM router
-│       ├── context.py          # Prompt history & document/image context builders
-│       ├── tools/              # Pluggable Agent Tools
-│       │   ├── web_search.py   # OpenAI Web & News search tools
-│       │   ├── academic.py     # ArXiv & PubMed NCBI tools (sync + async coroutines)
-│       │   ├── encyclopedia.py # Wikipedia API search tool (sync + async coroutines)
-│       │   ├── retriever.py    # Hybrid Qdrant retriever builder
-│       │   ├── time_utils.py   # Timezone-aware date/time helpers
-│       │   └── __init__.py     # Tools export hub
-│       ├── teams/              # Specialist AI Departments
-│       │   ├── knowledge.py    # Enterprise RAG team (CRAG, query expansion, RRF)
-│       │   ├── research.py     # Deep research team (planning, multi-source loop)
-│       │   ├── general.py      # ReAct web & general search agent
-│       │   ├── vision.py       # Multimodal image analysis agent
-│       │   └── __init__.py     # Teams export hub
-│       └── prompts/            # System prompt templates
+│   ├── main.py                 # FastAPI assembly, middleware and error responses
+│   ├── config.py               # Pydantic settings
+│   ├── lifespan.py             # Startup, warmup and shutdown
+│   ├── core/                   # Security, logging, HTTP and LLM clients
+│   ├── middleware/             # Request IDs, access logs and rate limits
+│   ├── routers/                # HTTP endpoints and request dependencies
+│   ├── schemas/                # Pydantic request and response contracts
+│   ├── services/
+│   │   ├── auth.py             # Accounts, sessions and profile updates
+│   │   ├── chat.py             # Load context, generate, persist and schedule work
+│   │   ├── conversations.py    # Coordinate asset and conversation deletion
+│   │   └── ingestion/          # Sources, parsing and indexing pipeline
+│   ├── db/                     # asyncpg queries, transactions and migrations
+│   ├── integrations/           # Email, S3, Mem0, Qdrant and search providers
+│   ├── templates/              # Verification and password-reset emails
+│   └── agents/
+│       ├── orchestrator.py     # Central model and bounded tool loop
+│       ├── routing.py          # Available tools, shortcuts and history labels
+│       ├── types.py            # Stable route IDs
+│       ├── context.py          # History, profile, images and local time
+│       ├── tools/              # Web, document, academic and encyclopedia searches
+│       ├── workflows/          # General, document Q&A, research and vision
+│       └── prompts/            # Model instructions
+├── tests/                      # Backend contracts and behavior by feature
+├── docs/                       # Backend walkthrough and interview guide
 ├── frontend/                   # React 19 + Vite 8 SPA Client
 │   ├── src/
 │   │   ├── components/         # ChatWindow, Sidebar, MessageItem, AuthModal, etc.
 │   │   ├── context/            # AuthContext & ThemeContext providers
-│   │   ├── hooks/              # useChatStream (SSE reader) & useFileUpload
+│   │   ├── hooks/              # useChat & useFileUpload
 │   │   ├── services/           # Axios-free Fetch API client with auto-refresh
 │   │   └── styles/             # Glassmorphic CSS design system
 │   └── package.json
@@ -327,63 +254,27 @@ To maintain fast queries under heavy concurrent loads, the following indexes are
 
 ## 🚀 Setup & Local Installation
 
-### 1. Prerequisites
-- **Python:** 3.11+ (recommended)
-- **Node.js:** 18+ and `npm`
-- **PostgreSQL:** Local instance or cloud database (e.g. AWS RDS)
-- **Qdrant:** Local instance (`http://localhost:6333`) or Qdrant Cloud cluster
-- **API Keys:**
-  - OpenAI API Key (required for LLM & embeddings)
-  - Resend API Key (optional, for email verification & password resets)
-  - LlamaCloud API Key (optional, for cloud fallback document parsing)
+### Windows and Docker Desktop
 
-### 2. Environment Variables Configuration
+See [Local setup](docs/LOCAL_SETUP.md) for credentials, service addresses and troubleshooting. From the repository root, set up an ignored `.env` using [.env.example](.env.example), then run one of the following commands.
 
-Create a `.env` file in the project root directory:
+```powershell
+# Update dev and start PostgreSQL, Qdrant, FastAPI and Vite
+.\deploy-local.ps1
 
-```env
-# ── Server & Runtime ────────────────────────────────────────────────────────
-API_HOST=0.0.0.0
-API_PORT=8000
-API_RELOAD=false
-APP_BASE_URL=https://praxisapp.online
-MAX_CONTEXT_CHARS=120000
-
-# ── Authentication & Security (JWT) ─────────────────────────────────────────
-SECRET_KEY=your_generate_a_secure_random_64_char_secret_key_here
-ALGORITHM=HS256
-ACCESS_TOKEN_EXPIRE_MINUTES=30
-REFRESH_TOKEN_EXPIRE_DAYS=7
-
-# ── PostgreSQL Database (Local or AWS RDS) ──────────────────────────────────
-POSTGRES_HOST=localhost
-POSTGRES_PORT=5432
-POSTGRES_USER=postgres
-POSTGRES_PASSWORD=your_postgres_password
-POSTGRES_DB=praxis
-
-# ── Qdrant Vector Store ─────────────────────────────────────────────────────
-QDRANT_URL=http://localhost:6333
-QDRANT_API_KEY=
-QDRANT_COLLECTION_NAME=praxis_documents
-
-# ── AI & Model Providers ────────────────────────────────────────────────────
-OPENAI_API_KEY=sk-proj-...
-LLAMA_CLOUD_API_KEY=
-MEM0_COLLECTION_NAME=praxis_memories
-
-# ── Transactional Email (Resend) ────────────────────────────────────────────
-RESEND_API_KEY=re_...
-RESEND_FROM_EMAIL=onboarding@praxisapp.online
-RESEND_FROM_NAME=Praxis
-
-# ── Observability & Tracing (LangSmith - Optional) ───────────────────────────
-LANGCHAIN_TRACING_V2=false
-LANGCHAIN_API_KEY=
-LANGCHAIN_PROJECT=praxis-ai
+# Run the current checkout without switching branches
+.\deploy-local.ps1 -SkipPull
 ```
 
-### 3. Install Dependencies
+### Manual setup
+
+For running the application outside Docker use Python 3.11 or 3.12 and Node 22.12+ with npm. Set the host database URLs and credentials in `.env`. You can use the same local databases as the launcher.
+
+```bash
+docker compose -f compose.local.yaml up -d --wait postgres qdrant
+```
+
+### Install dependencies for manual setup
 
 ```bash
 # Backend dependencies
@@ -391,7 +282,7 @@ pip install -r requirements.txt
 
 # Frontend dependencies
 cd frontend
-npm install
+npm ci
 cd ..
 ```
 
@@ -416,11 +307,12 @@ npm run dev
 ### Code Quality, Linting & Build Verification
 
 ```bash
-# Verify Python syntax & compile bytecode across the entire app
-python -m compileall app
+# Static checks
+python -m ruff check app tests
+python -m mypy app tests
 
-# Run Python static analysis and lint checks (Ruff)
-python -m ruff check app
+# Offline backend tests with pytest and pytest-asyncio installed
+python -m pytest
 
 # Run Frontend linting (Oxlint)
 cd frontend
@@ -448,11 +340,11 @@ npm run build
 | `POST` | `/api/v1/auth/reset-password` | — | Resets user password using the one-time reset token. |
 | `PATCH` | `/api/v1/auth/profile` | — | Updates extended user profile fields (full name, age, location, etc.). |
 
-### 💬 Chat & Streaming (`/api/v1`)
+### 💬 Chat (`/api/v1`)
 
 | Method | Endpoint | Rate Limit | Description |
 |---|---|---|---|
-| `POST` | `/api/v1/chat/stream` | 7/min | W3C Server-Sent Events (SSE) streaming chat endpoint. Takes `conversation_id`, `message`, and optional `images`. |
+| `POST` | `/api/v1/chat` | 7/min | Send a conversation ID and text or images. Returns one assistant message as JSON. |
 
 ### 🗂️ Conversations (`/api/v1/conversations`)
 
@@ -491,7 +383,7 @@ npm run build
 The project includes production-ready containerization and deployment automation for AWS EC2:
 
 ### 1. Docker Build & Run
-The included [`Dockerfile`](file:///e:/Running-projects/praxis-ai/Dockerfile) is based on `python:3.11-slim`:
+The included [`Dockerfile`](Dockerfile) is based on `python:3.11-slim`:
 
 ```bash
 # Build the Docker image
@@ -507,10 +399,10 @@ docker run -d \
 ```
 
 ### 2. Reverse Proxy Configuration (Nginx / Cloudflare)
-When deploying behind Nginx or a load balancer, configure proxy headers and disable response buffering so Server-Sent Events are streamed without delay:
+Allow enough time for a complete response, especially for deep research. Check the timeout of every proxy between the browser and FastAPI.
 
 ```nginx
-location /api/v1/chat/stream {
+location /api/v1/chat {
     proxy_pass http://127.0.0.1:8000;
     proxy_http_version 1.1;
     proxy_set_header Connection '';
@@ -519,8 +411,6 @@ location /api/v1/chat/stream {
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
 
-    # Critical for real-time SSE streaming
-    proxy_buffering off;
     proxy_cache off;
     proxy_read_timeout 300s;
 }
@@ -530,9 +420,24 @@ location /api/v1/chat/stream {
 
 ## 🛠 Troubleshooting & Implementation Notes
 
+The rate-limit decorators currently use fixed values. The `RATE_LIMIT_*` settings are reserved and changing them has no effect. The API and frontend accept at most five images per message. `MAX_IMAGES_PER_MESSAGE` caps processing and storage within that limit.
+
 - **Email Gate on Login:** Newly registered accounts require email verification before `POST /api/v1/auth/login` succeeds. In local development environments without Resend configured, verification tokens can be retrieved directly from the `users` table (`SELECT verification_token FROM users WHERE email = '...';`) and verified via `/api/v1/auth/verify-email`.
 - **Empty Conversation Auto-Prune:** `GET /api/v1/conversations` automatically prunes abandoned threads that have no messages and no attached documents, with a 1-hour grace window (`created_at < CURRENT_TIMESTAMP - INTERVAL '1 hour'`) to ensure newly created tabs aren't deleted before the user sends their first query.
-- **Adding Future Agents to LangGraph:** To add a new agent department (e.g. `coder` or `finance`), follow 3 simple steps in [`app/agents/orchestrator.py`](file:///e:/Running-projects/praxis-ai/app/agents/orchestrator.py):
-  1. Define `async def coder_node(state: OrchestratorState) -> dict:` using `get_stream_writer()`.
-  2. Add the node: `builder.add_node("coder", coder_node)`.
-  3. Register the edge in `select_route` conditional mapping and add `builder.add_edge("coder", END)`.
+
+## Chat tools and limits
+
+For example, ask “Compare the chart with my uploaded report and check the latest published figures.” The model sees the image directly, can retrieve scoped excerpts and request web searches, then writes one comparison. Intermediate messages stay inside the turn.
+
+| Tool | Purpose |
+|---|---|
+| `knowledge_base_search` | Retrieve and grade excerpts from files in the current conversation |
+| `web_search` | Find current public information with provider fallback |
+| `arxiv_search`, `pubmed_search`, `wikipedia_search` | Look up specific papers, articles and references |
+| `deep_research` | Run a bounded multi-source investigation once per turn |
+
+`MAX_TOOL_CALLS_PER_TURN` defaults to 6 and accepts 1–12. Each model-requested call consumes a slot, including rejected or repeated calls. The existing `MAX_CONTEXT_CHARS` limits combined tool output. The model gets one final opportunity to answer without tools if either limit is reached. Deep research retains its separate `MAX_RESEARCH_ITERATIONS` limit.
+
+`metadata.route` preserves one history label. Image turns use `vision_agent`. Other tool-assisted turns prioritize `knowledge_team` for document lookups, then `research_team` for deep research, then `general`. Direct conversational shortcuts use `follow_up`.
+
+Add a query-based public lookup to [SEARCH_TOOLS](app/agents/tools/__init__.py) to share it with research, or bind a request-scoped capability in [build_turn_tools](app/agents/routing.py). Keep user and conversation IDs in server code and describe tool selection in [the chat prompt](app/agents/prompts/general.py).
