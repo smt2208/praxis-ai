@@ -5,8 +5,9 @@ Database connection pool lifecycle and DDL migrations.
 Called once at application startup via the FastAPI lifespan.
 """
 import asyncpg
+
 from app.config import Settings
-from app.db.migrations.schema import run_migrations
+from app.db.migrations import run_migrations
 
 
 async def init_db_pool(settings: Settings) -> asyncpg.Pool:
@@ -26,7 +27,12 @@ async def init_db_pool(settings: Settings) -> asyncpg.Pool:
         min_size=2,
         max_size=10,
     )
-    async with pool.acquire() as conn:
-        await run_migrations(conn)
+    try:
+        async with pool.acquire() as conn:
+            await run_migrations(conn)
+    except BaseException:
+        # The application cannot register its cleanup until initialization returns.
+        await pool.close()
+        raise
     return pool
 

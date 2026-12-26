@@ -1,15 +1,4 @@
-"""
-app/services/memory.py
-
-Long-term user memory powered by Mem0 (self-hosted) + existing Qdrant.
-
-Two public functions:
-  - retrieve_memories()  → called BEFORE the LLM to inject context
-  - store_memories()     → called AFTER the response in the background
-
-Mem0 auto-creates its Qdrant collection on first use — zero manual setup.
-"""
-import asyncio
+"""Per-user long-term memory via Mem0 and Qdrant."""
 import logging
 from functools import lru_cache
 
@@ -25,7 +14,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 @lru_cache(maxsize=1)
-def _get_memory() -> Memory:
+def get_memory_client() -> Memory:
     """Build and cache the Mem0 Memory instance using app settings."""
     settings = get_settings()
 
@@ -70,7 +59,7 @@ def retrieve_memories(user_id: str, query: str, limit: int = 5) -> str:
     Returns empty string if no memories found or on error (non-blocking).
     """
     try:
-        mem = _get_memory()
+        mem = get_memory_client()
         # Handle both v1 (user_id="...") and v2 (filters={"user_id": "..."}) search formats defensively
         try:
             results = mem.search(query=query, filters={"user_id": user_id}, limit=limit)
@@ -99,37 +88,21 @@ def retrieve_memories(user_id: str, query: str, limit: int = 5) -> str:
 
 
 def store_memories(user_id: str, user_message: str, assistant_response: str) -> None:
-    """
-    Extract and store new facts from a conversation turn.
-
-    This is a synchronous, blocking call — always run via
-    asyncio.create_task(store_memories_background(...)) from async code.
-    """
+    """Store a turn from a worker thread. This SDK call is synchronous."""
     try:
-        mem = _get_memory()
+        mem = get_memory_client()
         conversation_turn = f"User: {user_message}\nAssistant: {assistant_response}"
         mem.add(conversation_turn, user_id=user_id)
         logger.info("[memory] Successfully stored memory for user %s", user_id)
 
     except Exception as exc:
-        # Log error clearly for diagnostics
         logger.error("[memory] Failed to store memory for user %s: %s", user_id, exc, exc_info=True)
-
-
-
-async def store_memories_background(user_id: str, user_message: str, assistant_response: str) -> None:
-    """
-    Async wrapper — runs store_memories() in a thread pool so it
-    doesn't block the event loop. Designed to be fire-and-forget via
-    asyncio.create_task().
-    """
-    await asyncio.to_thread(store_memories, user_id, user_message, assistant_response)
 
 
 def delete_all_memories(user_id: str) -> None:
     """Delete all long-term memories for a given user."""
     try:
-        mem = _get_memory()
+        mem = get_memory_client()
         mem.delete_all(user_id=user_id)
         logger.info("[memory] Cleared all memories for user %s", user_id)
     except Exception as exc:

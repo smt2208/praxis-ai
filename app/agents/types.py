@@ -8,7 +8,7 @@ from enum import StrEnum
 
 
 class AgentRoute(StrEnum):
-    """Canonical specialist routes supported by the CEO router and orchestrator graph."""
+    """Stable primary labels for chat responses and stored metadata."""
 
     VISION = "vision_agent"
     KNOWLEDGE = "knowledge_team"

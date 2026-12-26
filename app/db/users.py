@@ -4,6 +4,7 @@ app/db/users.py
 User account CRUD and email verification queries.
 """
 from datetime import datetime
+
 import asyncpg
 
 
@@ -148,17 +149,6 @@ async def update_user_profile(
         country.strip() or None,
         user_id,
     )
-
-
-async def get_memory_enabled(pool: asyncpg.Pool, user_id: str) -> bool:
-    """Return whether long-term memory is enabled for the user (default True)."""
-    row = await pool.fetchrow(
-        "SELECT memory_enabled FROM users WHERE id = $1", user_id
-    )
-    if not row:
-        return True
-    # Column may be None on first run before migration applied — default True
-    return row["memory_enabled"] if row["memory_enabled"] is not None else True
 
 
 async def set_memory_enabled(pool: asyncpg.Pool, user_id: str, enabled: bool) -> None:

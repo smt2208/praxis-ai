@@ -1,33 +1,16 @@
-# Praxis Backend — Comprehensive Technical & Interview Guide
+# Praxis backend interview guide
 
-> **What is Praxis?** A production-grade multi-agent AI backend. It features an intelligent "CEO Router" that classifies incoming user intent and dispatches queries to specialist AI teams (General Web Search, Corrective RAG over documents, Deep Research, Multimodal Vision, and Direct Follow-up). Responses stream in real-time to the client using Server-Sent Events (SSE).
->
-> **Core Tech Stack:** FastAPI • PostgreSQL (raw SQL via `asyncpg`, zero ORM) • Qdrant (hybrid dense/sparse vector DB) • LangGraph (declarative state machine orchestration) • OpenAI GPT-4o / GPT-4o-mini • Mem0 (long-term episodic memory) • AWS S3 (multimodal asset storage) • Resend (transactional email) • Docker
+## How would you describe the architecture?
 
----
+Praxis is an asynchronous FastAPI application with PostgreSQL for accounts and conversations, Qdrant for document retrieval and long-term memory, and LangGraph for AI workflows. A central model can combine multiple tools. The chat service saves both sides of the turn and returns the completed answer as JSON.
 
-## 30-Second Interview Elevator Pitch
+The [backend guide](BACKEND_CODEBASE_GUIDE.md) covers the module map, configuration, data model and extension points. The [README](../README.md) lists the public endpoints.
 
-> *"Praxis is a high-performance, stateless multi-agent chat backend built with FastAPI, PostgreSQL, and LangGraph. Instead of a monolithic LLM prompt, we employ an intent-driven routing architecture: a 4-tier CEO Router dispatches requests across 5 specialist teams, including Corrective RAG with hybrid search in Qdrant, a multi-step research team querying academic databases, and a multimodal vision agent. Responses stream over Server-Sent Events with active client-disconnect detection to prevent wasted compute. On the infrastructure side, we use a dual-token JWT and opaque refresh token architecture, asyncpg connection pooling with zero ORM overhead, and coroutine-safe context tracking for distributed observability."*
+## Authentication and sessions
 
----
+### Why two types of tokens?
 
-## Part 1 — Authentication & Security Architecture
-
-### The Dual-Token Strategy
-
-We use two distinct types of tokens, each tailored to its security and performance profile:
-
-| Token | Type | Lifetime | Stored Where | Verification Mechanism | Purpose |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Access Token** | Signed JWT (`HS256`) | 30 minutes | Client only (memory / secure store) | Cryptographic signature math (zero database queries) | Sent on every API request in `Authorization: Bearer <token>` |
-| **Refresh Token** | Cryptographic opaque string (`secrets.token_urlsafe(64)`) | 7 days | PostgreSQL `refresh_tokens` table | Database lookup & expiry check | Sent only to `/api/v1/auth/refresh` to rotate tokens |
-
-#### Interview Answer: "Why JWT for access, but opaque for refresh?"
-> *"We use JWTs for access tokens because they are cryptographically self-contained. The payload stores the user ID, email, and expiration timestamp signed with our secret key. Our authentication dependency verifies the token in memory in sub-millisecond time without touching PostgreSQL. Since chat requests stream hundreds of SSE events, avoiding a DB lookup on every single API hit protects database throughput.*  
-> *Conversely, we use opaque random tokens stored in PostgreSQL for refresh tokens because we need **instant revocation**. If a user logs out, changes their password, or suspects account compromise, we delete the database record immediately, instantly killing the session without needing a complex distributed blocklist."*
-
----
+The client sends a short-lived signed access token in the Authorization header. [The authentication dependency](../app/routers/dependencies.py) verifies its type, signature, expiry and subject through the security module without querying PostgreSQL. The browser uses an opaque refresh token to request a replacement pair. The defaults are 30 minutes for access and seven days for refresh.
 
 ### JWT Payload Structure & Claims
 
@@ -40,12 +23,9 @@ We use two distinct types of tokens, each tailored to its security and performan
 }
 ```
 
-* **`sub` (Subject):** The user's immutable UUID.
-* **`email`:** Included for quick logging and context injection without DB round-trips.
-* **`type`: `"access"`:** Crucial security guard against **type-confusion attacks**. If an attacker attempts to pass a refresh token to a protected endpoint, `decode_access_token()` rejects it immediately.
-* **`exp`:** Unix expiration timestamp, verified automatically by `jose.jwt.decode`.
+The subject is the user ID. A protected operation uses that ID when checking conversation ownership. The email claim can accompany the identity, but it cannot grant access to a conversation.
 
----
+The HTTP handlers in [routers/auth.py](../app/routers/auth.py) validate requests and map expected failures to status codes. [services/auth.py](../app/services/auth.py) handles the following account operations.
 
 ### Registration Flow (Step-by-Step)
 
@@ -60,7 +40,7 @@ Frontend                          FastAPI Backend (POST /api/v1/auth/register)
    |                                               |-- 2. Hash password with bcrypt:
    |                                               |      asyncio.to_thread(hash_password, plain)
    |                                               |      (Offloaded to thread pool so CPU-heavy
-   |                                               |       12-round hashing never blocks event loop)
+   |                                               |       hashing runs outside the event loop)
    |                                               |
    |                                               |-- 3. INSERT user into 'users' table:
    |                                               |      UUID PK, is_verified = FALSE
@@ -77,7 +57,7 @@ Frontend                          FastAPI Backend (POST /api/v1/auth/register)
 ```
 
 #### Why `asyncio.to_thread` for password hashing?
-Bcrypt deliberately runs multiple CPU-intensive rounds (~100–200ms of pure computation). If executed synchronously in an `async def` route, it freezes Python's single-threaded event loop, blocking all concurrent I/O operations for every active user. Using `asyncio.to_thread(hash_password, ...)` offloads the blocking computation to Python's internal worker thread pool.
+Bcrypt is CPU-intensive. The account service offloads both hashing and verification to worker threads so other requests can continue on the event loop.
 
 ---
 
@@ -100,7 +80,7 @@ User clicks link in email --> Frontend extracts token --> POST /api/v1/auth/veri
 
 * **One-Time Consumption:** In the exact same SQL statement that sets `is_verified = TRUE`, `verification_token` is set to `NULL`.
 * **Replay Attack Immunity:** If a verification link is clicked twice, or intercepted after use, `WHERE verification_token = $1` matches zero rows, returning an immediate `400 Bad Request: "Verification link is invalid or has already been used."`
-* **Local Development Resilience:** If `RESEND_API_KEY` is omitted, the service gracefully logs the verification URL to the console instead of crashing, allowing full offline local development.
+* When Resend is unconfigured, the email integration skips delivery. Use a local test database or mock the sender to inspect a test token.
 
 ---
 
@@ -110,16 +90,16 @@ User clicks link in email --> Frontend extracts token --> POST /api/v1/auth/veri
 Frontend                          FastAPI Backend (POST /api/v1/auth/login)
    |                                               |
    |-- { email, password } ----------------------->|
-   |                                               |-- 1. Rate limit check: 10/minute per IP (SlowAPI)
+   |                                               |-- 1. Rate limit check: 10/minute per user or IP (SlowAPI)
    |                                               |
    |                                               |-- 2. Fetch user:
-   |                                               |      SELECT * FROM users WHERE email = $1
+   |                                               |      get_user_by_email(pool, email)
    |                                               |      -> If not found: 401 Unauthorized
    |                                               |
    |                                               |-- 3. Verify password:
    |                                               |      asyncio.to_thread(verify_password, ...)
    |                                               |      -> If invalid: 401 Unauthorized
-   |                                               |      (Identical generic error prevents user enumeration)
+   |                                               |      (Same response for unknown email or bad password)
    |                                               |
    |                                               |-- 4. Check account status:
    |                                               |      if not user["is_verified"]:
@@ -135,162 +115,33 @@ Frontend                          FastAPI Backend (POST /api/v1/auth/login)
 
 ---
 
-### Refresh Token Rotation Strategy
+### What happens if two refresh requests race?
 
-To eliminate persistent session hijacking, Praxis enforces strict **single-use token rotation**:
+1. Both requests can look up the old token and user.
+2. [rotate_refresh_token](../app/db/refresh_tokens.py) attempts to delete the unexpired token for that user inside a transaction.
+3. Only a transaction that deletes one row can insert its replacement. If the insert fails, the transaction rolls back.
+4. The successful request returns `access_token` and `refresh_token`. A request that finds a consumed token gets 401. The frontend also shares an in-flight refresh request to avoid redundant refreshes.
 
-```
-Frontend (Access token expired)             Backend (POST /api/v1/auth/refresh)
-   |                                                        |
-   |-- { refresh_token } ---------------------------------->|
-   |                                                        |-- 1. Look up in PostgreSQL:
-   |                                                        |      SELECT * FROM refresh_tokens
-   |                                                        |      WHERE token = $1
-   |                                                        |        AND expires_at > (NOW() AT TIME ZONE 'utc')
-   |                                                        |      -> 401 if missing or expired
-   |                                                        |
-   |                                                        |-- 2. Immediately delete old token:
-   |                                                        |      DELETE FROM refresh_tokens WHERE token = $1
-   |                                                        |      (Old token is now dead forever)
-   |                                                        |
-   |                                                        |-- 3. Mint fresh pair:
-   |                                                        |      new_access = create_access_token(...)
-   |                                                        |      new_refresh = create_refresh_token(...)
-   |                                                        |      INSERT INTO refresh_tokens (...)
-   |                                                        |
-   |<-- 200 OK { new_access_token, new_refresh_token } -----|
+Logout revokes one user's matching refresh token or all their refresh tokens. An already issued access JWT remains valid until expiry. Forgot-password requests return the same 200 response for known and unknown emails. Reset links expire after 30 minutes. The final SQL update rechecks expiry while consuming the link and replacing the password hash.
+
+## Chat and routing
+
+### What happens when the user sends a message?
+
+```text
+React client
+  → POST /api/v1/chat
+  → validate the message, identity and conversation ownership
+  → load the last 30 messages, document flag and profile concurrently
+  → retrieve enabled memories and prepare the AI context
+  → answer directly or use tools until enough evidence is available
+  → commit the user and assistant messages together
+  → return one MessageResponse and run optional background tasks
 ```
 
-* **Stolen Token Containment:** A stolen refresh token can only be used once. As soon as the legitimate client performs its automated background refresh, the old token is deleted. If an attacker consumed it first, the legitimate user's refresh fails, immediately alerting the system/user to re-authenticate.
+[Chat processing](../app/services/chat.py) owns persistence. The [orchestrator](../app/agents/orchestrator.py) returns the route and text. Tool messages, partial plans and draft findings remain internal.
 
----
-
-### Request Authentication: Zero-Database Cryptographic Verification
-
-```python
-# app/core/dependencies.py -> get_current_user()
-
-async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)) -> dict:
-    token = credentials.credentials
-    try:
-        payload = decode_access_token(token)
-    except JWTError:
-        raise HTTPException(status_code=401, detail="Invalid or expired token.")
-
-    user_id: str = payload.get("sub")
-    email: str = payload.get("email")
-    if not user_id or not email:
-        raise HTTPException(status_code=401, detail="Invalid token payload.")
-
-    return {"id": user_id, "email": email}
-```
-
-* **Zero DB Overhead:** Verification is pure cryptographic math (`HS256` HMAC-SHA256 signature check + expiration check).
-* **Tamper Proof:** Modifying a single character of the payload or user ID invalidates the signature, causing `decode_access_token` to raise `JWTError`.
-
----
-
-### Session Invalidation & Password Reset
-
-| Endpoint | Behavior | Security Rationale |
-| :--- | :--- | :--- |
-| `POST /api/v1/auth/logout` | If `logout_all_devices=False`: `DELETE FROM refresh_tokens WHERE token = $1 AND user_id = $2`.<br/>If `logout_all_devices=True`: `DELETE FROM refresh_tokens WHERE user_id = $1`. | Instantly invalidates current or all active device sessions in a single index-backed SQL query. |
-| `POST /api/v1/auth/forgot-password` | Always returns `200 OK` with `"If an account exists for this email, a password reset link has been sent."` | **Anti-User Enumeration:** Attackers cannot test which emails are registered by probing response status codes or response times. |
-| `POST /api/v1/auth/reset-password` | Atomic query updates `hashed_password` and clears `password_reset_token = NULL`, `password_reset_expires_at = NULL` `WHERE password_reset_expires_at > NOW()`. | Atomic consumption prevents replay attacks. Links expire strictly after 30 minutes. |
-
----
-
-### Security Architecture Matrix
-
-| Vector | Defense Mechanism | Implementation Details |
-| :--- | :--- | :--- |
-| **Password Cracking** | Adaptive salted hashing | Bcrypt with 12 rounds, offloaded to worker thread pool |
-| **Token Forgery** | Cryptographic signatures | HS256 JWT with private `SECRET_KEY` |
-| **Session Hijacking** | Token rotation + instant revoking | Opaque refresh tokens stored in DB; single-use rotation |
-| **Brute Force Attacks** | IP-level Rate Limiting | `slowapi`: 5/min on register & forgot-password, 10/min on login |
-| **User Enumeration** | Timing & response normalization | Identical 401 error on login; constant 200 OK on forgot-password |
-| **Type Confusion** | JWT claim gating | Rejects tokens where `payload.type != "access"` |
-| **Distributed Tracing** | Context-safe correlation ID | `X-Request-ID` attached to all logs via Python `ContextVar` |
-
----
-
-## Part 2 — Core Chat Workflow & Multi-Agent Routing
-
-### The Life of a Message: High-Level Pipeline
-
-All conversations route through a unified, high-performance streaming endpoint: `POST /api/v1/chat/stream`.
-
-```
-User sends message / image
-           |
-           v
- [1] Chat Router (app/routers/chat.py)
-     ├── Authenticate via JWT (0 ms DB time)
-     ├── Verify conversation ownership (404 anti-enumeration)
-     ├── Parallel pre-flight DB queries (asyncio.gather)
-     └── Save incoming user message to Postgres
-           |
-           v
- [2] Stream Service (app/services/chat_stream.py)
-     ├── Upload images to S3 (if present)
-     └── Open Starlette StreamingResponse (text/event-stream)
-           |
-           v
- [3] Orchestrator (app/agents/orchestrator.py)
-     ├── Build context (history, image summaries, Mem0 long-term facts, profile)
-     └── Execute LangGraph StateGraph (stream_mode="custom")
-           |
-           v
- [4] CEO Router (app/agents/router.py)
-     ├── Tier 1: Fast-path regex (0 ms)
-     ├── Tier 2: Structured output LLM (RouteDecision)
-     ├── Tier 3: Python hard gates (document & image validation)
-     └── Tier 4: Crash-proof fallback -> 'general'
-           |
-           v
- [5] Specialist Team Execution
-     ├── General Agent: Multi-engine web search subgraph
-     ├── Knowledge Team: CRAG with hybrid Qdrant search
-     ├── Research Team: Multi-step academic & web planner
-     ├── Vision Agent: Multimodal GPT-4o with doc context
-     └── Follow-Up Node: Direct low-latency LLM response
-           |
-           v
- [6] Real-Time SSE Token Delivery
-     └── Polling request.is_disconnected() to stop early on client exit
-           |
-           v
- [7] Post-Stream Lifecycle (Finally Block)
-     ├── asyncio.shield(save_message) -> guaranteed DB write
-     ├── Background Mem0 memory extraction (if documents absent)
-     └── Async auto-titling for new conversations
-```
-
----
-
-### Step 1 — Parallel Pre-Flight Queries in the Router
-
-To achieve sub-second Time-To-First-Token (TTFT), `chat.py` avoids sequential database round-trips by running four essential lookups concurrently using `asyncio.gather()`:
-
-```python
-history, has_documents, mem_enabled, user_profile = await asyncio.gather(
-    get_history(pool, body.conversation_id, limit=30),
-    get_conversation_has_documents(pool, body.conversation_id),
-    get_memory_enabled(pool, current_user["id"]),
-    get_user_by_id(pool, current_user["id"]),
-)
-```
-
-1. **`history`:** Last 30 messages fetched via an optimized composite-index CTE.
-2. **`has_documents`:** Fast boolean check verifying whether documents are attached to this conversation.
-3. **`mem_enabled`:** User-level toggle for Mem0 long-term memory.
-4. **`user_profile`:** Demographic data (profession, city, state) injected into the system prompt for tailored responses.
-
-*Total latency is bounded by the slowest single query (~20ms) instead of the sum of all four (~80ms).*
-
----
-
-### The Optimized History Query (Interview Favorite)
+### Why select the newest messages before sorting them chronologically?
 
 ```sql
 -- app/db/messages.py -> get_history()
@@ -302,314 +153,65 @@ WITH recent_messages AS (
     ORDER BY created_at DESC
     LIMIT $2
 )
-SELECT * FROM recent_messages
+SELECT role, content, metadata
+FROM recent_messages
 ORDER BY created_at ASC;
 ```
 
-#### Why `DESC LIMIT 30` then `ASC`?
-* A naive query with `ORDER BY created_at ASC LIMIT 30` returns the **oldest** 30 messages in the thread, completely missing recent context.
-* Writing `ORDER BY created_at ASC` over a large thread without `LIMIT` requires PostgreSQL to perform an expensive table scan.
-* The CTE query leverages the composite index `CREATE INDEX idx_messages_conversation_id_created ON messages (conversation_id, created_at ASC)`. PostgreSQL walks the index backwards to instantly pluck the latest 30 rows in single-digit milliseconds, then the outer query sorts those 30 rows chronologically for the LLM.
+The inner query limits the newest rows. The outer query puts those rows in dialogue order. The index on `(conversation_id, created_at)` supports this lookup. The UI history endpoint uses a limit of 50 while model preparation starts with 30.
 
----
+### Which decisions can the model make?
 
-### Step 2 — SSE Stream Service & Client Disconnect Detection
+[Routing](../app/agents/routing.py) skips tool selection for straightforward greetings and follow-ups. The model sees any attached images and can choose document retrieval, web search, academic searches, Wikipedia or deep research. It can use one lookup to form the next query.
 
-`app/services/chat_stream.py` handles the W3C Server-Sent Events protocol. Crucially, it actively listens for client disconnects during token streaming:
+For example, a request to compare an uploaded chart to the latest research can involve visual analysis, a private file lookup and several public references. Each tool response goes back to the model under the matching call ID. Only one assistant answer is stored. The historical route label describes the primary capability used.
 
-```python
-async for evt in astream_graph_events(...):
-    # Check if user closed tab or aborted request
-    if await request.is_disconnected():
-        logger.info("[Chat Stream] Client disconnected prematurely: conv_id=%s", conversation_id)
-        break
+The default cap is six tool requests per turn. Duplicate requests consume budget without repeating the lookup. When the budget runs out, the model gets one last call to answer without tools.
 
-    event_type = evt.get("event", "message")
-    data = evt.get("data", {})
+The model cannot choose another user's identity. [Document search](../app/agents/tools/document_search.py) binds the authenticated user and authorized conversation when building the tool. Both identifiers are applied to hybrid retrieval and full-document scrolling.
 
-    if event_type == "token":
-        content = data.get("content", "")
-        if content:
-            full_answer.append(content)
+### How does document Q&A handle incomplete evidence?
 
-    yield format_sse(event_type, data)
-```
+The workflow can rewrite the question using history and expand it into several targeted searches. Reciprocal rank fusion adds `1 / (60 + rank)` for each occurrence of a chunk. A full-document request skips expansion and reads the conversation's chunks in page order. An evaluator grades the excerpts. The central model decides whether to supplement them with public sources. The final synthesis returns one answer.
 
-#### Why this matters:
-If a user closes their browser tab or navigates away mid-generation, standard streaming implementations continue invoking the LLM until the answer completes. By calling `await request.is_disconnected()` on every yielded event, Praxis breaks the loop immediately, preventing wasted OpenAI API costs and freeing backend worker resources.
+### What happens when answer generation fails?
 
-#### Bulletproof Persistence: `asyncio.shield`
-```python
-finally:
-    final_text = "".join(full_answer)
-    if final_text:
-        try:
-            await asyncio.shield(
-                save_message(pool, conversation_id, "assistant", final_text, metadata=assistant_metadata)
-            )
-        except asyncio.CancelledError:
-            saved_cancelled = True
-```
-When a client aborts the HTTP connection, FastAPI cancels the streaming coroutine. Without `asyncio.shield()`, the database save operation would be cancelled mid-flight, losing the generated answer. Wrapping `save_message()` in `asyncio.shield()` ensures the write completes reliably in the background.
+An exception or empty answer produces a 502 before any message is saved. On success, [save_chat_turn](../app/db/messages.py) writes the user row, assistant row and conversation timestamp in one transaction. Only then does the service schedule image storage, title generation and eligible memory extraction.
 
-#### Preventing Premature Garbage Collection (`RUF006`):
-Background coroutines (such as memory extraction and titling) are wrapped via `_track_background_task()`, which maintains strong references in a module-level `set[asyncio.Task]` with discard callbacks. This prevents Python's garbage collector from destroying active tasks before completion.
+The transaction protects the two rows from a partial write. A client that loses the response after commit cannot assume that retrying is idempotent. The API currently has no request deduplication key.
 
----
+## Memory, ingestion and storage
 
-### Step 3 — The 4-Tier CEO Router (`app/agents/router.py`)
+### How does a later turn refer to an earlier image?
 
-Routing is the core architectural differentiator in Praxis. Rather than burning LLM tokens on every trivial greeting, we use a 4-tier decision pipeline:
+The user message records an image count. A successful upload adds URLs to that message by ID. The vision response carries a short image summary in its metadata. [Context preparation](../app/agents/context.py) includes up to five recent image summaries or upload counts. The history endpoint exposes available URLs as `images`.
 
-```
-                      User Query
-                          |
-                          v
-      +---------------------------------------+
-      | Tier 1: Fast-Path Regex (0 ms)        |
-      | - Images present?  -> vision_agent   |
-      | - "hi", "thanks"   -> follow_up       |
-      | - "summarize this" -> follow_up       |
-      | - "research..."    -> research_team   |
-      +---------------------------------------+
-                          | (No match)
-                          v
-      +---------------------------------------+
-      | Tier 2: Structured Output LLM         |
-      | ChatOpenAI with structured output     |
-      | Pydantic schema: RouteDecision        |
-      +---------------------------------------+
-                          |
-                          v
-      +---------------------------------------+
-      | Tier 3: Python Hard Gates             |
-      | Gated: knowledge_team needs has_docs  |
-      | Gated: vision_agent needs has_images  |
-      | Missing assets? Redirect to 'general' |
-      +---------------------------------------+
-                          | (Exception catch)
-                          v
-      +---------------------------------------+
-      | Tier 4: Crash-Proof Fallback          |
-      | Any routing error -> 'general'        |
-      +---------------------------------------+
-```
+### How are personal memories separated from document content?
 
-#### Why Python Hard Gates?
-Prompt injection can easily trick an LLM router into returning `{"primary_route": "knowledge_team"}` when no documents are uploaded. Our Python layer enforces:
-```python
-_ASSET_GATES = {
-    "knowledge_team": "has_documents",
-    "vision_agent": "has_images",
-}
-```
-If the asset flag is false, Python deterministically overrides the LLM's decision and routes to `"general"`. Code-level enforcement is 100% immune to prompt hacking.
+The chat service retrieves memories for a user only when memory is enabled. It schedules a write only when memory is enabled and the conversation has no attached documents. This keeps facts extracted from attached files out of cross-conversation memory.
 
----
+### Why separate ingestion into three modules?
 
-### Step 4 — The 5 Specialist Agent Teams
+- [Sources](../app/services/ingestion/sources.py) provides temporary files from checked URLs or bounded multipart reads. Redirect destinations are checked before requests.
+- [Parsing](../app/services/ingestion/parsing.py) tries local extraction first. Sparse results can use LlamaParse. Partial local text remains available if cloud extraction fails.
+- [The pipeline](../app/services/ingestion/pipeline.py) rejects duplicate filenames before opening the source. It chunks pages, stores dense and sparse vectors, then updates the document flag and filename in PostgreSQL.
 
-```mermaid
-graph TD
-    START --> CEO[CEO Router]
-    CEO -->|general| G[General Agent: Web Search]
-    CEO -->|knowledge_team| K[Knowledge Team: CRAG]
-    CEO -->|research_team| R[Research Team: Multi-Step]
-    CEO -->|vision_agent| V[Vision Agent: Multimodal]
-    CEO -->|follow_up| F[Follow-Up: Direct LLM]
+PostgreSQL and Qdrant have independent write boundaries. A failure between the two can leave orphaned vectors. Conversation deletion attempts vector and S3 cleanup concurrently, then deletes the authorized PostgreSQL row. The [database diagram](BACKEND_CODEBASE_GUIDE.md#postgresql-schema) shows the cascades.
 
-    G --> END
-    K --> END
-    R --> END
-    V --> END
-    F --> END
-```
+## Operations and trade-offs
 
-| Specialist Team | Trigger Condition | Core Mechanism | Primary Tools |
-| :--- | :--- | :--- | :--- |
-| **General Agent** | Default route (~80% of queries) | ReAct agent for live data, coding, and general tasks | Cascading multi-engine web search (Firecrawl, Exa, Tavily) |
-| **Knowledge Team** | Document questions when `has_documents = True` | **Corrective RAG (CRAG)**: query rewriting, parallel expansion, hybrid search, retrieval grading | Qdrant Hybrid Search (Dense 1536d + FastEmbed BM25 sparse) |
-| **Research Team** | In-depth research queries ("research...", "deep dive") | Multi-step autonomous planning: Planner → Researcher loop → Reporter | ArXiv API, PubMed API, Wikipedia API, Web Search |
-| **Vision Agent** | Image(s) attached to query | Multimodal analysis with cross-turn summary memory & doc grounding | GPT-4o Vision, S3 storage, Qdrant doc retriever |
-| **Follow-Up Node** | Trivial greetings, confirmations, rephrasings | Direct context-aware generation with zero tool overhead | Standalone LLM prompt |
+### Where does concurrency help?
 
----
+Independent PostgreSQL reads run through `asyncio.gather`. Blocking password work, document parsing, embeddings and memory retrieval run in worker threads. FastAPI runs synchronous background functions in its thread pool. Background work is local to the worker and can be lost during restart.
 
-### Corrective RAG (CRAG) in the Knowledge Team
+### How are failures handled at startup?
 
-Praxis implements a battle-tested CRAG pattern to eliminate hallucinations:
+The PostgreSQL pool and migrations must succeed. The [lifespan](../app/lifespan.py) treats optional warmups independently and logs each failure. Shutdown attempts all registered cleanup callbacks. `GET /health` reports PostgreSQL and Qdrant availability with a 200 or 503.
 
-1. **Query Rewriting:** Rewrites conversational context into a self-contained search query (e.g., *"what about its side effects?"* → *"side effects and adverse reactions of [Drug X]"*).
-2. **Parallel Expansion:** Generates 3 query variants to maximize vector recall across multiple phrasings.
-3. **Qdrant Hybrid Retrieval:** Computes dense vector similarity (`text-embedding-3-small`, 1536 dimensions) alongside sparse BM25 keyword weights (`FastEmbed`).
-4. **Retrieval Quality Grading:** An evaluator node grades retrieved chunks as `"sufficient"` or `"insufficient"`.
-5. **Correction Loop:** If chunks are deemed insufficient, the agent triggers a web search fallback rather than guessing or hallucinating an answer.
+### How would you add a provider?
 
----
+Implement the client in [search_providers.py](../app/integrations/search_providers.py), normalize the response to title, URL and snippet, register the configuration key and update [selection rules](../app/agents/tools/web_search.py). Test primary success, missing credentials, empty responses, fallback order and citation formatting.
 
-### Multimodal Vision Agent & Cross-Turn Continuity
+### What should a refactor preserve?
 
-When a user attaches images:
-1. Images are uploaded to AWS S3, and their URLs are stored in message metadata.
-2. The vision agent analyzes the image alongside the user's query and optional document context.
-3. **Cross-Turn Continuity:** When the vision agent finishes, an image summary is extracted and stored in `messages.metadata['image_summaries']`.
-4. In subsequent conversation turns (even text-only turns like *"what did the graph say about Q3?"*), `_extract_image_summaries_from_history()` scans recent history and injects prior image context into the system prompt, preserving visual context across turns.
-
----
-
-## Part 3 — Memory, Ingestion & Infrastructure
-
-### Dual-Layer Memory Architecture
-
-Praxis balances immediate dialogue flow with long-term personalization through a decoupled memory system:
-
-```
-                         Memory Architecture
-                                  |
-         +------------------------+------------------------+
-         |                                                 |
-         v                                                 v
-  Short-Term Context                              Long-Term Memory
-  - Last 30 messages                              - Mem0 Episodic Memory
-  - Fast PostgreSQL CTE lookup                    - Qdrant Vector Store
-  - Ephemeral per-conversation                    - Cross-conversation facts
-```
-
-#### Why suppress long-term memory extraction during document RAG?
-In `app/services/chat_stream.py`:
-```python
-if memory_enabled and not has_documents:
-    _track_background_task(store_memories_background(user_id, query, final_text))
-```
-When a user uploads a proprietary PDF (e.g., an NDA or company financial report), extracting facts into global Mem0 memory would cause private document facts to leak into unrelated future chat threads. Suppressing memory extraction when `has_documents = True` prevents cross-conversation data contamination.
-
----
-
-### Document Ingestion & Hybrid Search Flow
-
-```
-POST /api/v1/ingest/file (multipart) or POST /api/v1/ingest (URL)
-                       |
-                       |-- 1. Extract Text: PyMuPDF (.pdf), python-docx (.docx), Firecrawl (web)
-                       |-- 2. Chunking: 500-token chunks with 50-token overlap
-                       |-- 3. Dual Vector Embeddings:
-                       |      - Dense: OpenAI text-embedding-3-small (1536 dims)
-                       |      - Sparse: FastEmbed BM25 (keyword frequency weights)
-                       |-- 4. Upsert to Qdrant collection scoped by conversation_id
-                       |-- 5. Mark conversation: UPDATE conversations SET has_documents = TRUE
-```
-
----
-
-### Database Schema (PostgreSQL via `asyncpg`)
-
-```sql
-users
-├── id (UUID PK, DEFAULT gen_random_uuid())
-├── email (VARCHAR(255) UNIQUE NOT NULL)
-├── hashed_password (TEXT NOT NULL)
-├── full_name (VARCHAR(100))
-├── is_verified (BOOLEAN NOT NULL DEFAULT FALSE)
-├── verification_token (TEXT)
-├── password_reset_token (TEXT)
-├── password_reset_expires_at (TIMESTAMP)
-├── memory_enabled (BOOLEAN NOT NULL DEFAULT TRUE)
-├── age, profession, city, state, country (User Profile Context)
-└── created_at (TIMESTAMP)
-
-conversations
-├── id (UUID PK, DEFAULT gen_random_uuid())
-├── user_id (UUID REFERENCES users(id) ON DELETE CASCADE)
-├── title (VARCHAR(255) DEFAULT 'New Conversation')
-├── has_documents (BOOLEAN NOT NULL DEFAULT FALSE)
-└── created_at, updated_at (TIMESTAMP)
-
-messages
-├── id (UUID PK, DEFAULT gen_random_uuid())
-├── conversation_id (UUID REFERENCES conversations(id) ON DELETE CASCADE)
-├── role (VARCHAR(50) CHECK (role IN ('user', 'assistant', 'system')))
-├── content (TEXT NOT NULL)
-├── metadata (JSONB DEFAULT '{}'::jsonb)  -- image_urls, image_summaries, route
-└── created_at (TIMESTAMP)
-
-refresh_tokens
-├── id (UUID PK, DEFAULT gen_random_uuid())
-├── user_id (UUID REFERENCES users(id) ON DELETE CASCADE)
-├── token (TEXT UNIQUE NOT NULL)
-├── expires_at (TIMESTAMP NOT NULL)
-└── created_at (TIMESTAMP)
-
-conversation_documents
-├── id (UUID PK, DEFAULT gen_random_uuid())
-├── conversation_id (UUID REFERENCES conversations(id) ON DELETE CASCADE)
-├── filename (VARCHAR(255) NOT NULL)
-└── created_at (TIMESTAMP)
-```
-
-#### Performance Indexes:
-1. `idx_conversations_user_id`: Fast conversation listing and user ownership verification.
-2. `idx_messages_conversation_id_created`: Composite index (`conversation_id, created_at ASC`) powering the CTE history queries.
-3. `idx_conv_docs_conversation_id`: Fast lookup for document presence.
-4. `idx_refresh_tokens_user_id`: Fast revocation of all user tokens on logout.
-5. `idx_messages_metadata`: GIN index for JSONB metadata queries.
-
----
-
-### Stateless Server Architecture
-
-> **Praxis is completely stateless.** The backend application servers store zero conversational state in local memory. Every incoming request:
-> 1. Cryptographically validates the user's JWT in memory.
-> 2. Loads the last 30 messages from PostgreSQL.
-> 3. Pulls episodic memories from Qdrant via Mem0 and demographic data from PostgreSQL.
-> 4. Assembles the LangGraph StateGraph, executes the specialist nodes, and streams tokens.
-> 5. Writes the final message back to PostgreSQL.
->
-> **Production Benefits:**
-> * Horizontal scalability: Spin up 20 replicas behind an AWS ALB or Nginx with zero sticky session configuration.
-> * Zero downtime deployments: Rolling restarts never drop active user conversations.
-> * Fault isolation: If a container crashes, another immediately picks up the next turn without state loss.
-
----
-
-## Part 4 — Top Interview Questions & How to Ace Them
-
-### Q1: "Why use raw SQL with asyncpg instead of SQLAlchemy or an ORM?"
-**Answer:**
-> *"We chose raw SQL via `asyncpg` for three reasons: performance, transparency, and explicit control over async I/O.*  
-> *First, `asyncpg` is the fastest PostgreSQL driver for Python, operating natively over the async binary protocol without the abstraction layer overhead of ORMs. Second, in a multi-agent system where history lookups happen on every single user prompt, having explicit control over our CTE queries and index walking (like our `DESC LIMIT 30` then `ASC` composite query) is critical. Third, ORM features like lazy loading are notorious for accidentally triggering hidden synchronous queries inside async event loops, leading to hard-to-detect performance degradation. In Praxis, every query is explicit, measurable, and easily optimized using `EXPLAIN ANALYZE`."*
-
----
-
-### Q2: "How does Praxis handle client disconnects during token streaming?"
-**Answer:**
-> *"When streaming AI tokens over Server-Sent Events, users often close the browser or cancel the request before generation finishes. In `app/services/chat_stream.py`, we poll `await request.is_disconnected()` inside the token consumption loop. If the client drops the TCP connection, we break the loop immediately, preventing wasted OpenAI token generation fees.*  
-> *To prevent data loss, the cleanup logic is wrapped in an `asyncio.shield()` block inside the `finally` clause. When FastAPI cancels the coroutine, `asyncio.shield` protects the `save_message()` operation, guaranteeing that whatever partial or complete response was generated gets safely committed to PostgreSQL."*
-
----
-
-### Q3: "What prevents prompt injection from forcing the router into restricted tools?"
-**Answer:**
-> *"We use a defense-in-depth architecture combining structured outputs with deterministic Python hard gates.*  
-> *First, the CEO router does not output free-form text; it returns a strict Pydantic schema validated by LangChain's structured output mechanism. Second, even if an adversarial user crafts a prompt that fools the LLM into selecting `knowledge_team` when no documents exist, our routing engine executes code-level hard gates (`_apply_hard_gates`). This function checks our asset dictionary: if `has_documents` is `False`, Python deterministically overrides the route to `general`. A prompt injection attack cannot alter Python code execution."*
-
----
-
-### Q4: "How do you avoid freezing the FastAPI event loop with synchronous tasks?"
-**Answer:**
-> *"FastAPI runs on a single-threaded asynchronous event loop. Calling synchronous, blocking operations directly in an `async def` route halts the entire server for all concurrent users. We strictly categorize operations:*
-> * *Pure async I/O (database queries via `asyncpg`, streaming HTTP requests via `httpx`) runs natively on the event loop.*
-> * *CPU-bound operations (Bcrypt password hashing with 12 rounds) and synchronous third-party SDK calls (AWS S3 uploads with `boto3`, Mem0 search calls) are explicitly wrapped in `asyncio.to_thread()`, delegating them to worker threads without starving the main event loop."*
-
----
-
-### Q5: "How does your Refresh Token Rotation work, and what happens during a replay?"
-**Answer:**
-> *"When a user logs in, we issue a 30-minute JWT access token and generate a 64-byte high-entropy opaque refresh token (`secrets.token_urlsafe(64)`) persisted in PostgreSQL. When the access token expires, the client calls `/api/v1/auth/refresh`.*  
-> *The backend looks up the token and immediately deletes it (`DELETE FROM refresh_tokens WHERE token = $1`) before issuing a brand-new access and refresh token pair. Because deletion is immediate, a refresh token can only ever be used once. If an attacker steals a token and uses it, the legitimate user's subsequent refresh attempt fails with `401 Unauthorized`, immediately alerting the user to re-authenticate and revoking the compromised session."*
-
----
-
-### Q6: "Why do you use SSE instead of WebSockets for the chat interface?"
-**Answer:**
-> *"WebSockets provide full-duplex communication, which is necessary for multiplayer games or bidirectional audio streaming. However, for an AI chat application, user messages are discrete HTTP requests, and the LLM response is a unidirectional stream of tokens from server to client.*  
-> *SSE operates natively over standard HTTP/2, requires no special upgrade handshakes, works seamlessly through corporate proxies and firewalls without custom port configuration, and includes built-in browser reconnection logic via `EventSource`. It is simpler, more resilient, and perfectly matched to LLM token streaming."*
+Keep the HTTP methods, request and response models, authorization checks, error bodies, route IDs, stored metadata and data filters stable. The [HTTP tests](../tests/test_http.py) record the public operations. The [chat tests](../tests/test_chat.py) exercise the completed-turn behavior with offline doubles.

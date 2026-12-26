@@ -34,11 +34,11 @@ async def _search_wikipedia_async(query: str) -> str:
             snippet = item.get("snippet", "").replace('<span class="searchmatch">', "").replace("</span>", "")
             snippets.append(f"Title: {title}\nSnippet: {snippet}")
         return "\n\n---\n\n".join(snippets)
-    except Exception as e:
-        return f"Wikipedia search unavailable: {e}"
+    except Exception:
+        return "Wikipedia search is unavailable."
 
 
-wikipedia_tool = StructuredTool.from_function(
+wikipedia_search_tool = StructuredTool.from_function(
     coroutine=_search_wikipedia_async,
     name="wikipedia_search",
     description=(

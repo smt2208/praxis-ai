@@ -1,10 +1,10 @@
 """
-app/services/vector_store.py
+app/integrations/vector_store.py
 
 Single source of truth for Qdrant client, dense/sparse embeddings, and vector operations.
 
 All heavy objects (QdrantClient, OpenAIEmbeddings, FastEmbedSparse) are lazily created
-and cached once per process, then pre-warmed by `app/services/warmup.py` at startup.
+and cached once per process, then pre-warmed by `app/lifespan.py` at startup.
 """
 import asyncio
 import logging
@@ -13,6 +13,7 @@ from functools import lru_cache
 from langchain_core.documents import Document
 from langchain_openai import OpenAIEmbeddings
 from langchain_qdrant import FastEmbedSparse, QdrantVectorStore, RetrievalMode
+from langsmith import traceable
 from pydantic import SecretStr
 from qdrant_client import QdrantClient
 from qdrant_client.models import FieldCondition, Filter, MatchValue
@@ -117,6 +118,28 @@ def build_conversation_filter(conversation_id: str, user_id: str | None = None) 
     )
 
 
+def scroll_document_chunks(user_filter: Filter) -> list:
+    """Scroll ALL chunks for this conversation from Qdrant."""
+    collection_name = get_settings().qdrant_collection_name
+    qdrant_client = get_qdrant_client()
+    all_chunks = []
+    offset = None
+    while True:
+        results, offset = qdrant_client.scroll(
+            collection_name=collection_name,
+            scroll_filter=user_filter,
+            limit=100,
+            offset=offset,
+            with_payload=True,
+            with_vectors=False,
+        )
+        all_chunks.extend(results)
+        if offset is None:
+            break
+    return all_chunks
+
+
+@traceable(name="Store Vector Documents", run_type="retriever")
 def upsert_documents(docs: list[Document], collection_name: str | None = None) -> int:
     """
     Generate hybrid embeddings (using shared dense/sparse models) and upsert into Qdrant.

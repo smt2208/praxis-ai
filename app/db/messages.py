@@ -5,6 +5,7 @@ Chat message read/write queries.
 Supports optional JSONB metadata for storing image context across turns.
 """
 import json
+
 import asyncpg
 
 
@@ -14,7 +15,7 @@ async def get_history(pool: asyncpg.Pool, conversation_id: str, limit: int = 20)
 
     Uses a Common Table Expression (CTE) to fetch the N most recent records using
     the descending timestamp index, then flips them into ascending order so that
-    the agent LLM receives a natural chronological dialogue stream.
+    the agent receives the conversation in chronological order.
     Includes the optional metadata JSONB column for image context persistence.
     """
     rows = await pool.fetch(
@@ -46,34 +47,36 @@ async def get_history(pool: asyncpg.Pool, conversation_id: str, limit: int = 20)
     return result
 
 
-async def save_message(
+async def save_chat_turn(
     pool: asyncpg.Pool,
     conversation_id: str,
-    role: str,
-    content: str,
-    metadata: dict | None = None,
+    query: str,
+    answer: str,
+    user_metadata: dict,
+    assistant_metadata: dict,
 ) -> str:
-    """
-    Insert a single chat message and bump the parent conversation's updated_at timestamp.
-    Wrapped in an atomic transaction to ensure data consistency.
-
-    Args:
-        metadata: Optional dict stored as JSONB. Used for image_count, image_summaries, etc.
-
-    Returns:
-        The UUID string of the newly created message row.
-    """
-    meta_json = json.dumps(metadata) if metadata else "{}"
+    """Commit the complete turn together and return the user message ID for image uploads."""
     async with pool.acquire() as conn, conn.transaction():
-        row = await conn.fetchrow(
-            "INSERT INTO messages (conversation_id, role, content, metadata) VALUES ($1, $2, $3, $4::jsonb) RETURNING id",
-            conversation_id, role, content, meta_json,
+        # CURRENT_TIMESTAMP is fixed within a transaction. Keep the two rows in dialogue order.
+        user_message_id = await conn.fetchval(
+            """
+            INSERT INTO messages (conversation_id, role, content, metadata)
+            VALUES ($1, 'user', $2, $3::jsonb) RETURNING id
+            """,
+            conversation_id, query, json.dumps(user_metadata),
+        )
+        await conn.execute(
+            """
+            INSERT INTO messages (conversation_id, role, content, metadata, created_at)
+            VALUES ($1, 'assistant', $2, $3::jsonb, CURRENT_TIMESTAMP + INTERVAL '1 microsecond')
+            """,
+            conversation_id, answer, json.dumps(assistant_metadata),
         )
         await conn.execute(
             "UPDATE conversations SET updated_at = CURRENT_TIMESTAMP WHERE id = $1",
             conversation_id,
         )
-    return str(row["id"])
+    return str(user_message_id)
 
 
 async def attach_message_image_urls(

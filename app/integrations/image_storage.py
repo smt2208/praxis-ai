@@ -1,5 +1,5 @@
 """
-app/services/storage.py
+app/integrations/image_storage.py
 
 S3 image storage service for persisting chat images across conversation turns.
 Uploads base64 data-URI images to S3 and returns public URLs that can be

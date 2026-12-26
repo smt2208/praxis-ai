@@ -1,13 +1,4 @@
-"""
-app/services/email.py
-
-Email sending service using Resend SDK.
-https://resend.com/docs/send-with-python
-
-Public API:
-  - send_verification_email(to_email, token)
-  - send_password_reset_email(to_email, token)
-"""
+"""Send verification and password-reset emails through Resend."""
 import logging
 from pathlib import Path
 
@@ -16,11 +7,6 @@ from app.config import get_settings
 logger = logging.getLogger(__name__)
 
 _TEMPLATES_DIR = Path(__file__).parent.parent / "templates"
-
-
-def _mask_token(token: str) -> str:
-    """Return a log-safe masked preview of a secret token."""
-    return f"{token[:4]}...{token[-4:]}" if len(token) > 8 else "[REDACTED]"
 
 
 def _render_template(template_name: str, placeholder: str, url: str, fallback_html: str) -> str:
@@ -39,21 +25,12 @@ def _send_email(
     subject: str,
     html: str,
     log_label: str,
-    fallback_path: str,
-    token: str,
 ) -> None:
-    """Send an HTML email via Resend, or log a masked link if RESEND_API_KEY is unset."""
+    """Send an HTML email via Resend, skipping delivery when RESEND_API_KEY is unset."""
     settings = get_settings()
 
     if not settings.resend_api_key:
-        logger.warning(
-            "[email] RESEND_API_KEY not set. %s link generated for %s: %s%s?token=%s",
-            log_label,
-            to_email,
-            settings.app_base_url,
-            fallback_path,
-            _mask_token(token),
-        )
+        logger.warning("[email] RESEND_API_KEY not set. Skipping %s email.", log_label.lower())
         return
 
     try:
@@ -71,9 +48,9 @@ def _send_email(
             "subject": subject,
             "html": html,
         })
-        logger.info("[email] %s email sent to %s", log_label, to_email)
+        logger.info("[email] %s email sent", log_label)
     except Exception as exc:
-        logger.error("[email] Failed to send %s email to %s: %s", log_label.lower(), to_email, exc)
+        logger.error("[email] Failed to send %s email (%s)", log_label.lower(), type(exc).__name__)
 
 
 def send_verification_email(to_email: str, token: str) -> None:
@@ -91,8 +68,6 @@ def send_verification_email(to_email: str, token: str) -> None:
         subject="Verify your Praxis account",
         html=html,
         log_label="Verification",
-        fallback_path="/verify-email",
-        token=token,
     )
 
 
@@ -111,6 +86,4 @@ def send_password_reset_email(to_email: str, token: str) -> None:
         subject="Reset your Praxis password",
         html=html,
         log_label="Password reset",
-        fallback_path="/reset-password",
-        token=token,
     )

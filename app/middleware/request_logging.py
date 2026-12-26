@@ -55,12 +55,11 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
         except Exception as exc:
             elapsed = (time.perf_counter() - start) * 1000
             logger.error(
-                "✗ %s %s — EXCEPTION after %.1f ms: %s",
+                "✗ %s %s — %s after %.1f ms",
                 request.method,
                 request.url.path,
+                type(exc).__name__,
                 elapsed,
-                exc,
-                exc_info=True,
             )
             raise
 

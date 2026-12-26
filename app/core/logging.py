@@ -1,23 +1,6 @@
-"""
-app/core/logging.py
-
-Centralised logging configuration for Praxis AI.
-
-Call `configure_logging()` once at application startup (in main.py lifespan).
-This sets up:
-  - A structured, coloured console formatter for development.
-  - A plain JSON-like formatter for production (EC2 / CloudWatch friendly).
-  - Per-module log level overrides to silence noisy third-party libraries.
-  - Request-ID injection: every log record inside an async request context
-    automatically includes the X-Request-ID header value.
-
-Usage:
-    from app.core.logging import configure_logging
-    configure_logging()
-"""
+"""Format request-aware log records. Configured once before the app imports its routers."""
 
 import logging
-import logging.config
 import os
 import sys
 from contextvars import ContextVar
@@ -64,8 +47,8 @@ class PraxisFormatter(logging.Formatter):
         self.use_colour = use_colour
 
     def format(self, record: logging.LogRecord) -> str:
-        # Inject request_id from context var
-        record.request_id = _request_id_var.get()
+        request_id = get_request_id()
+        record.request_id = request_id
 
         ts = self.formatTime(record, "%Y-%m-%d %H:%M:%S")
         level = record.levelname
@@ -77,7 +60,6 @@ class PraxisFormatter(logging.Formatter):
         if record.exc_info:
             exc_text = "\n" + self.formatException(record.exc_info)
 
-        request_id = getattr(record, "request_id", "-")
         if self.use_colour:
             colour = _LEVEL_COLOURS.get(level, "")
             level_str = f"{colour}{_BOLD}{level:<8}{_RESET}"
