@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { MessageSquarePlus, MessageSquare, LogOut, Trash2, X, Check, Settings, PanelLeftClose } from 'lucide-react';
-import { useAuth } from '../../context/AuthContext';
+import { useAuth } from '../../context/hooks';
 import { SettingsModal } from './SettingsModal';
 import { ThemeToggle } from '../common/ThemeToggle';
+import { Brand } from '../common/Brand';
 
 export const Sidebar = ({
   conversations,
@@ -18,6 +19,15 @@ export const Sidebar = ({
   const [confirmingDeleteId, setConfirmingDeleteId] = useState(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
+  useEffect(() => {
+    if (!isOpen || isSettingsOpen) return;
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape' && window.innerWidth <= 768) onClose();
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => document.removeEventListener('keydown', closeOnEscape);
+  }, [isOpen, isSettingsOpen, onClose]);
+
   // Auto-reset confirmation after 3 seconds
   useEffect(() => {
     if (!confirmingDeleteId) return;
@@ -25,8 +35,7 @@ export const Sidebar = ({
     return () => clearTimeout(timer);
   }, [confirmingDeleteId]);
 
-  const handleDeleteClick = useCallback((e, convId) => {
-    e.stopPropagation();
+  const handleDeleteClick = useCallback((convId) => {
     if (confirmingDeleteId === convId) {
       setConfirmingDeleteId(null);
       onDeleteConv(convId);
@@ -36,7 +45,7 @@ export const Sidebar = ({
   }, [confirmingDeleteId, onDeleteConv]);
 
   const getInitials = (user) => {
-    if (user?.full_name) {
+    if (user?.full_name?.trim()) {
       return user.full_name
         .trim()
         .split(/\s+/)
@@ -49,25 +58,23 @@ export const Sidebar = ({
   };
 
   const getDisplayName = (user) => {
-    if (user?.full_name) return user.full_name;
+    if (user?.full_name?.trim()) return user.full_name;
     if (user?.email) return user.email;
     return 'User';
   };
 
   return (
     <>
-      <div className={`sidebar-overlay ${isOpen ? 'open' : ''}`} onClick={onClose} />
-      <aside className={`chat-sidebar ${isOpen ? 'open' : 'collapsed'}`}>
+      <button type="button" className={`sidebar-overlay ${isOpen ? 'open' : ''}`}
+        tabIndex={-1} aria-label="Dismiss sidebar" onClick={onClose} />
+      <aside id="chat-sidebar" aria-label="Chat history" inert={!isOpen} className={`chat-sidebar ${isOpen ? 'open' : 'collapsed'}`}>
         <div className="sidebar-header">
-          <div className="sidebar-brand">
-            <img src="/logo.png" alt="Praxis Logo" className="sidebar-brand-logo" />
-            <span>Praxis</span>
-          </div>
-          <div className="sidebar-header-actions">
-            <button className="sidebar-collapse-btn" onClick={onToggleSidebar || onClose} title="Hide sidebar">
+          <Brand />
+          <div>
+            <button className="icon-btn sidebar-collapse-btn" onClick={onToggleSidebar || onClose} title="Hide sidebar" aria-label="Hide sidebar">
               <PanelLeftClose size={18} />
             </button>
-            <button className="sidebar-close-btn" onClick={onClose} title="Close sidebar">
+            <button className="icon-btn sidebar-close-btn" onClick={onClose} title="Close sidebar" aria-label="Close sidebar">
               <X size={20} />
             </button>
           </div>
@@ -75,17 +82,17 @@ export const Sidebar = ({
 
         <button className="btn btn-primary new-chat-btn" onClick={onNewConv}>
           <MessageSquarePlus size={18} />
-          <span>New Conversation</span>
+          <span>New chat</span>
         </button>
 
         <div className="sidebar-section-label">
-          Recent Chats
+          Recent chats
         </div>
 
         <div className="conversations-list">
           {conversations.length === 0 ? (
             <div className="sidebar-empty-state">
-              No conversations yet. Click "New Conversation" to start.
+              Your conversations will appear here.
             </div>
           ) : (
             conversations.map((conv) => {
@@ -95,14 +102,19 @@ export const Sidebar = ({
                 <div
                   key={convId}
                   className={`conversation-item ${convId === activeConvId ? 'active' : ''}`}
-                  onClick={() => onSelectConv(convId)}
                 >
-                  <div className="conversation-item-main">
-                    <MessageSquare size={16} className="conversation-item-icon" />
-                    <span className="conv-title">{conv.title || 'Untitled'}</span>
-                  </div>
                   <button
-                    onClick={(e) => handleDeleteClick(e, convId)}
+                    className="conversation-item-main"
+                    onClick={() => onSelectConv(convId)}
+                    aria-current={convId === activeConvId ? 'page' : undefined}
+                    title={conv.title || 'Untitled'}
+                  >
+                    <MessageSquare size={16} />
+                    <span className="conv-title">{conv.title || 'Untitled'}</span>
+                  </button>
+                  <button
+                    onClick={() => handleDeleteClick(convId)}
+                    aria-label={`${isConfirming ? 'Confirm deletion of' : 'Delete'} ${conv.title || 'conversation'}`}
                     title={isConfirming ? 'Click again to confirm delete' : 'Delete conversation'}
                     className={`conv-delete-btn${isConfirming ? ' confirming' : ''}`}
                   >
@@ -122,7 +134,7 @@ export const Sidebar = ({
         </div>
 
         <div className="sidebar-footer">
-          <div className="user-profile user-profile-row">
+          <div className="user-profile">
             <div className="user-profile-info">
               <div className="user-avatar">{getInitials(user)}</div>
               <div className="user-profile-meta">
@@ -143,7 +155,8 @@ export const Sidebar = ({
               <button
                 onClick={() => setIsSettingsOpen(true)}
                 title="Settings"
-                className="sidebar-icon-btn"
+                aria-label="Settings"
+                className="icon-btn"
               >
                 <Settings size={18} />
               </button>
@@ -151,12 +164,12 @@ export const Sidebar = ({
           </div>
 
           <button
-            className="btn btn-secondary sidebar-signout-btn"
+            className="btn btn-quiet sidebar-signout-btn"
             onClick={() => logout(false)}
             title="Sign Out"
           >
             <LogOut size={16} />
-            <span>Sign Out</span>
+            <span>Sign out</span>
           </button>
         </div>
       </aside>

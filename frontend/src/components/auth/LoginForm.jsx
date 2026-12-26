@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { useAuth } from '../../context/AuthContext';
+import { useState } from 'react';
+import { useAuth } from '../../context/hooks';
 import { LogIn } from 'lucide-react';
 
 export const LoginForm = ({ onSuccess, onSwitchToRegister, onForgotPassword }) => {
@@ -55,22 +55,13 @@ export const LoginForm = ({ onSuccess, onSwitchToRegister, onForgotPassword }) =
   return (
     <form onSubmit={handleSubmit} noValidate>
       {serverError && (
-        <div className="auth-alert" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '6px' }}>
+        <div className="auth-alert" role="alert">
           <span>{serverError}</span>
           {onSwitchToRegister && (
             <button
               type="button"
               onClick={onSwitchToRegister}
-              style={{
-                background: 'none',
-                border: 'none',
-                color: '#38bdf8',
-                fontSize: '0.8rem',
-                fontWeight: 600,
-                textDecoration: 'underline',
-                cursor: 'pointer',
-                padding: 0,
-              }}
+              className="text-link"
             >
               Don't have an account yet? Create one here →
             </button>
@@ -79,48 +70,41 @@ export const LoginForm = ({ onSuccess, onSwitchToRegister, onForgotPassword }) =
       )}
 
       <div className="input-group">
-        <label className="input-label" htmlFor="login-email">Email Address</label>
-        <div style={{ position: 'relative' }}>
-          <input
-            id="login-email"
-            type="email"
-            name="email"
-            placeholder="you@example.com"
-            value={formData.email}
-            onChange={handleChange}
-            className={`input-field ${errors.email ? 'error' : ''}`}
-            disabled={loading}
-          />
-        </div>
+        <label className="input-label" htmlFor="login-email">Email address</label>
+        <input
+          id="login-email"
+          autoComplete="email"
+          type="email"
+          name="email"
+          placeholder="you@example.com"
+          value={formData.email}
+          onChange={handleChange}
+          className={`input-field ${errors.email ? 'error' : ''}`}
+          disabled={loading}
+        />
         {errors.email && <span className="error-text">{errors.email}</span>}
       </div>
 
       <div className="input-group">
         <label className="input-label" htmlFor="login-password">Password</label>
-        <div style={{ position: 'relative' }}>
-          <input
-            id="login-password"
-            type="password"
-            name="password"
-            placeholder="••••••••"
-            value={formData.password}
-            onChange={handleChange}
-            className={`input-field ${errors.password ? 'error' : ''}`}
-            disabled={loading}
-          />
-        </div>
+        <input
+          id="login-password"
+          autoComplete="current-password"
+          type="password"
+          name="password"
+          placeholder="••••••••"
+          value={formData.password}
+          onChange={handleChange}
+          className={`input-field ${errors.password ? 'error' : ''}`}
+          disabled={loading}
+        />
         {errors.password && <span className="error-text">{errors.password}</span>}
 
         {onForgotPassword && (
           <button
             type="button"
             onClick={onForgotPassword}
-            style={{
-              background: 'none', border: 'none', color: '#38bdf8',
-              fontSize: '0.78rem', fontWeight: 500, cursor: 'pointer',
-              padding: '4px 0 0 0', textAlign: 'right', display: 'block',
-              marginLeft: 'auto',
-            }}
+            className="text-link forgot-link"
           >
             Forgot password?
           </button>
@@ -130,7 +114,6 @@ export const LoginForm = ({ onSuccess, onSwitchToRegister, onForgotPassword }) =
       <button
         type="submit"
         className="btn btn-primary"
-        style={{ width: '100%', marginTop: '12px' }}
         disabled={loading}
       >
         {loading ? (
@@ -138,7 +121,7 @@ export const LoginForm = ({ onSuccess, onSwitchToRegister, onForgotPassword }) =
         ) : (
           <>
             <LogIn size={18} />
-            <span>Sign In</span>
+            <span>Sign in</span>
           </>
         )}
       </button>

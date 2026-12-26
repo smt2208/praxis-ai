@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { useAuth } from '../../context/AuthContext';
+import { useState } from 'react';
+import { useAuth } from '../../context/hooks';
 import { UserPlus, Mail } from 'lucide-react';
 
 export const RegisterForm = ({ onSuccess }) => {
@@ -73,32 +73,10 @@ export const RegisterForm = ({ onSuccess }) => {
   // ── Check your inbox state ──
   if (needsVerification) {
     return (
-      <div style={{ textAlign: 'center', padding: '16px 0' }}>
-        <div style={{
-          width: '64px',
-          height: '64px',
-          background: 'rgba(99, 102, 241, 0.15)',
-          borderRadius: '50%',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          margin: '0 auto 20px',
-        }}>
-          <Mail size={28} style={{ color: '#818cf8' }} />
-        </div>
-        <h3 style={{ color: '#e2e8f0', marginBottom: '10px', fontSize: '18px' }}>
-          Check your inbox!
-        </h3>
-        <p style={{ color: '#94a3b8', fontSize: '14px', lineHeight: 1.6, marginBottom: '6px' }}>
-          We sent a verification link to:
-        </p>
-        <p style={{ color: '#818cf8', fontWeight: 600, fontSize: '15px', marginBottom: '20px' }}>
-          {registeredEmail}
-        </p>
-        <p style={{ color: '#64748b', fontSize: '13px', lineHeight: 1.6 }}>
-          Click the link in the email to activate your account.<br />
-          The link expires in 24 hours.
-        </p>
+      <div className="auth-status" aria-live="polite">
+        <span className="state-icon"><Mail size={26} /></span>
+        <h3>Check your inbox</h3>
+        <p>We sent a verification link to <strong>{registeredEmail}</strong>. Open the link within 24 hours to activate your account.</p>
       </div>
     );
   }
@@ -107,7 +85,7 @@ export const RegisterForm = ({ onSuccess }) => {
   return (
     <form onSubmit={handleSubmit} noValidate>
       {serverError && (
-        <div className="auth-alert">
+        <div className="auth-alert" role="alert">
           <span>{serverError}</span>
         </div>
       )}
@@ -129,7 +107,7 @@ export const RegisterForm = ({ onSuccess }) => {
       </div>
 
       <div className="input-group">
-        <label className="input-label" htmlFor="reg-email">Email Address</label>
+        <label className="input-label" htmlFor="reg-email">Email address</label>
         <input
           id="reg-email"
           type="email"
@@ -144,10 +122,11 @@ export const RegisterForm = ({ onSuccess }) => {
       </div>
 
       <div className="input-group">
-        <label className="input-label" htmlFor="reg-password">Password (Min 8 chars)</label>
+        <label className="input-label" htmlFor="reg-password">Password (at least 8 characters)</label>
         <input
           id="reg-password"
           type="password"
+          autoComplete="new-password"
           name="password"
           placeholder="••••••••"
           value={formData.password}
@@ -159,10 +138,11 @@ export const RegisterForm = ({ onSuccess }) => {
       </div>
 
       <div className="input-group">
-        <label className="input-label" htmlFor="reg-confirm">Confirm Password</label>
+        <label className="input-label" htmlFor="reg-confirm">Confirm password</label>
         <input
           id="reg-confirm"
           type="password"
+          autoComplete="new-password"
           name="confirmPassword"
           placeholder="••••••••"
           value={formData.confirmPassword}
@@ -176,7 +156,6 @@ export const RegisterForm = ({ onSuccess }) => {
       <button
         type="submit"
         className="btn btn-primary"
-        style={{ width: '100%', marginTop: '12px' }}
         disabled={loading}
       >
         {loading ? (
@@ -184,7 +163,7 @@ export const RegisterForm = ({ onSuccess }) => {
         ) : (
           <>
             <UserPlus size={18} />
-            <span>Create Account</span>
+            <span>Create account</span>
           </>
         )}
       </button>

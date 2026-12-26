@@ -1,4 +1,5 @@
 import { useState, useRef } from 'react';
+import { useToast } from '../context/hooks';
 import { api } from '../services/api';
 
 /**
@@ -13,6 +14,7 @@ import { api } from '../services/api';
  * @param {Function} opts.onRefreshConversations - called after successful upload
  */
 export function useFileUpload({ ensureActiveConversation, setError, onRefreshConversations }) {
+  const { showToast } = useToast();
   const [ingesting, setIngesting] = useState(false);
   const [uploadingFileName, setUploadingFileName] = useState(null);
   const [activeFiles, setActiveFiles] = useState([]);
@@ -29,6 +31,7 @@ export function useFileUpload({ ensureActiveConversation, setError, onRefreshCon
     try {
       const activeId = await ensureActiveConversation();
       await api.ingestFile(file, activeId);
+      showToast('Document ready for questions.');
       setActiveFiles((prev) => [...prev, { name: file.name }]);
       if (onRefreshConversations) onRefreshConversations();
     } catch (err) {

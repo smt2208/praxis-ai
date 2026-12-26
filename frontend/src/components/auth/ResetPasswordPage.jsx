@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { CheckCircle, AlertCircle, Loader2, Eye, EyeOff } from 'lucide-react';
 import { api } from '../../services/api';
+import { BrandMark } from '../common/Brand';
 
 /**
  * ResetPasswordPage
@@ -62,60 +63,32 @@ export const ResetPasswordPage = ({ onGoToLogin }) => {
   };
 
   return (
-    <div style={{
-      minHeight: '100vh',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      background: 'var(--bg-base)',
-      padding: '24px 16px',
-    }}>
-      <div style={{
-        width: '100%',
-        maxWidth: '420px',
-        background: 'var(--bg-elevated)',
-        border: '1px solid var(--border-color)',
-        borderRadius: 'var(--radius-xl)',
-        padding: '40px 36px',
-        backdropFilter: 'blur(16px)',
-        boxShadow: '0 20px 50px rgba(0,0,0,0.2)',
-      }}>
-        {/* Logo */}
-        <div style={{ textAlign: 'center', marginBottom: '28px' }}>
-          <div style={{ fontWeight: 800, fontSize: '24px', color: 'var(--primary)', letterSpacing: '-0.02em', marginBottom: '6px' }}>
-            Praxis
-          </div>
-          <h1 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 600, color: 'var(--text-main)' }}>
-            {success ? 'Password Reset!' : 'Create New Password'}
-          </h1>
+    <main className="auth-page">
+      <div className="auth-card">
+        <div className="auth-header">
+          <BrandMark />
+          <h1>{success ? 'Password updated' : 'Create a new password'}</h1>
         </div>
-
         {success ? (
-          <div style={{ textAlign: 'center' }}>
-            <CheckCircle size={44} style={{ color: 'var(--accent-emerald)', marginBottom: '16px' }} />
-            <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', lineHeight: 1.6, marginBottom: '24px' }}>
-              Your password has been reset successfully. You can now sign in with your new password.
-            </p>
-            <button
-              onClick={onGoToLogin}
-              className="btn btn-primary"
-              style={{ width: '100%' }}
-            >
-              Sign In Now
+          <div className="auth-status" aria-live="polite">
+            <CheckCircle size={36} className="success-icon" />
+            <p>You can now sign in with your new password.</p>
+            <button onClick={onGoToLogin} className="btn btn-primary">
+              Return to Praxis
             </button>
           </div>
         ) : (
           <form onSubmit={handleSubmit} noValidate>
             {serverError && (
-              <div className="auth-alert" style={{ marginBottom: '18px', display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
-                <AlertCircle size={16} style={{ flexShrink: 0, marginTop: '1px' }} />
+              <div className="auth-alert" role="alert">
+                <AlertCircle size={16} aria-hidden="true" />
                 <span>{serverError}</span>
               </div>
             )}
 
             <div className="input-group">
               <label className="input-label" htmlFor="new-password">New Password</label>
-              <div style={{ position: 'relative' }}>
+              <div className="password-field">
                 <input
                   id="new-password"
                   type={showPassword ? 'text' : 'password'}
@@ -127,15 +100,13 @@ export const ResetPasswordPage = ({ onGoToLogin }) => {
                   }}
                   className={`input-field ${errors.password ? 'error' : ''}`}
                   disabled={loading || !token}
-                  style={{ paddingRight: '42px' }}
+                  autoComplete="new-password"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(p => !p)}
-                  style={{
-                    position: 'absolute', right: '12px', top: '50%', transform: 'translateY(-50%)',
-                    background: 'none', border: 'none', cursor: 'pointer', color: 'var(--text-dim)', padding: 0,
-                  }}
+                  className="icon-btn"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
                 >
                   {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                 </button>
@@ -144,7 +115,7 @@ export const ResetPasswordPage = ({ onGoToLogin }) => {
             </div>
 
             <div className="input-group">
-              <label className="input-label" htmlFor="confirm-password">Confirm Password</label>
+              <label className="input-label" htmlFor="confirm-password">Confirm password</label>
               <input
                 id="confirm-password"
                 type={showPassword ? 'text' : 'password'}
@@ -163,14 +134,13 @@ export const ResetPasswordPage = ({ onGoToLogin }) => {
             <button
               type="submit"
               className="btn btn-primary"
-              style={{ width: '100%', marginTop: '8px' }}
               disabled={loading || !token}
             >
-              {loading ? <><Loader2 size={16} className="spin" /> Resetting…</> : 'Reset Password'}
+              {loading ? <><Loader2 size={16} className="spin-icon" /> Resetting…</> : 'Reset password'}
             </button>
           </form>
         )}
       </div>
-    </div>
+    </main>
   );
 };

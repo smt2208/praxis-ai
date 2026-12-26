@@ -22,25 +22,17 @@ export const AttachmentsPanel = ({
     <>
       {/* Backdrop for mobile */}
       {isOpen && (
-        <div
-          className="attachments-backdrop"
-          onClick={onClose}
-          aria-hidden="true"
-        />
+        <button type="button" className="attachments-backdrop" tabIndex={-1}
+          aria-label="Dismiss attachments" onClick={onClose} />
       )}
 
-      <aside className={`attachments-panel${isOpen ? ' open' : ''}`} aria-label="Attachments">
+      <aside id="attachments-panel" inert={!isOpen} className={`attachments-panel${isOpen ? ' open' : ''}`} aria-label="Attachments">
 
         {/* ── Header ── */}
         <div className="attachments-panel-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Paperclip size={15} style={{ color: 'var(--primary)' }} />
-            <span style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--text-main)' }}>
-              Attachments
-            </span>
-          </div>
+          <h2><Paperclip size={17} /> Attachments</h2>
           <button
-            className="attachments-close-btn"
+            className="icon-btn"
             onClick={onClose}
             title="Close panel"
             aria-label="Close attachments panel"
@@ -57,7 +49,7 @@ export const AttachmentsPanel = ({
             <div className="attachments-section">
               <p className="attachments-section-label">Uploading</p>
               <div className="attachment-uploading-pill">
-                <Loader2 size={13} style={{ animation: 'spin 1s linear infinite', flexShrink: 0 }} />
+                <Loader2 size={16} className="spin-icon" />
                 <span className="attachment-filename">{uploadingFileName}</span>
               </div>
             </div>
@@ -70,10 +62,10 @@ export const AttachmentsPanel = ({
                 Documents
                 <span className="attachments-count">{activeFiles.length}</span>
               </p>
-              <div className="attachments-list">
+              <div>
                 {activeFiles.map((f, i) => (
                   <div key={i} className="attachment-doc-item">
-                    <FileText size={14} style={{ color: 'var(--accent-emerald)', flexShrink: 0 }} />
+                    <FileText size={16} />
                     <span className="attachment-filename" title={f.name}>{f.name}</span>
                   </div>
                 ))}
@@ -93,7 +85,7 @@ export const AttachmentsPanel = ({
                   <div key={idx} className="attachment-image-thumb">
                     <img
                       src={b64}
-                      alt={`Sent image ${idx + 1}`}
+                      alt={`Sent attachment ${idx + 1}`}
                       onError={(e) => { e.currentTarget.parentElement.style.display = 'none'; }}
                     />
                   </div>
@@ -105,10 +97,10 @@ export const AttachmentsPanel = ({
           {/* Empty state */}
           {!hasContent && (
             <div className="attachments-empty">
-              <ImageIcon size={28} style={{ color: 'var(--text-dim)', marginBottom: '10px' }} />
+              <ImageIcon size={28} />
               <p>No attachments yet</p>
-              <p style={{ fontSize: '0.78rem', marginTop: '4px' }}>
-                Upload a document or image using the <strong>+</strong> button in the chat.
+              <p>
+                Upload a document or image using the <strong>Attach</strong> button in the chat.
               </p>
             </div>
           )}

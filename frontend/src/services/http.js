@@ -1,5 +1,5 @@
 // Uses Vercel Proxy Rewrite in production when VITE_API_BASE_URL is empty ('') to eliminate Mixed Content & CORS errors
-export const API_BASE_URL =
+const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL ?? (import.meta.env.DEV ? 'http://localhost:8000' : '');
 
 let refreshPromise = null;
@@ -7,7 +7,7 @@ let refreshPromise = null;
 /**
  * Build standard request headers with user timezone, JWT Bearer token, and default JSON Content-Type.
  */
-export function buildHeaders(options = {}) {
+function buildHeaders(options = {}) {
   const accessToken = localStorage.getItem('access_token');
   const headers = { ...options.headers };
 
@@ -61,10 +61,10 @@ async function refreshTokenPair(refreshToken) {
 }
 
 /**
- * Shared fetch wrapper for API requests.
+ * Shared fetch wrapper for authenticated requests.
  * Automatically injects auth/timezone headers and retries once on 401 after refreshing tokens.
  */
-export async function fetchWithAuthRetry(endpoint, options = {}) {
+async function fetchWithAuthRetry(endpoint, options = {}) {
   const headers = buildHeaders(options);
   const config = { ...options, headers };
 
@@ -101,8 +101,8 @@ export async function fetchWithAuthRetry(endpoint, options = {}) {
 /**
  * Extract a user-friendly error message from a failed FastAPI/HTTP response.
  */
-export async function extractErrorMessage(response, fallbackPrefix = 'Request failed') {
-  let errorMessage = `${fallbackPrefix} with status ${response.status}`;
+async function extractErrorMessage(response) {
+  let errorMessage = `Request failed with status ${response.status}`;
   try {
     const errorData = await response.json();
     if (errorData.detail) {

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { Mail, ArrowLeft, CheckCircle, Loader2 } from 'lucide-react';
 import { api } from '../../services/api';
 
@@ -41,23 +41,17 @@ export const ForgotPasswordForm = ({ onBack }) => {
 
   if (submitted) {
     return (
-      <div style={{ textAlign: 'center', padding: '8px 0' }}>
-        <CheckCircle size={40} style={{ color: '#34d399', marginBottom: '16px' }} />
-        <h3 style={{ margin: '0 0 10px 0', color: 'var(--text-main)', fontSize: '1.05rem', fontWeight: 600 }}>
-          Check your inbox
-        </h3>
-        <p style={{ color: 'var(--text-dim)', fontSize: '0.88rem', lineHeight: 1.6, marginBottom: '24px' }}>
-          If <strong style={{ color: 'var(--text-muted)' }}>{email}</strong> is registered, you'll receive a
-          password reset link within a few minutes.
-        </p>
+      <div className="auth-status" aria-live="polite">
+        <CheckCircle className="success-icon" size={36} />
+        <h3>Check your inbox</h3>
+        <p>If <strong>{email}</strong> is registered, you’ll receive a password reset link within a few minutes.</p>
         <button
           type="button"
           className="btn btn-secondary"
-          style={{ width: '100%' }}
           onClick={onBack}
         >
           <ArrowLeft size={16} />
-          <span>Back to Sign In</span>
+          <span>Back to sign in</span>
         </button>
       </div>
     );
@@ -65,18 +59,18 @@ export const ForgotPasswordForm = ({ onBack }) => {
 
   return (
     <form onSubmit={handleSubmit} noValidate>
-      <p style={{ color: 'var(--text-dim)', fontSize: '0.88rem', lineHeight: 1.6, marginBottom: '20px' }}>
+      <p className="form-hint">
         Enter your account email and we'll send you a link to reset your password.
       </p>
 
       {serverError && (
-        <div className="auth-alert" style={{ marginBottom: '16px' }}>
+        <div className="auth-alert" role="alert">
           <span>{serverError}</span>
         </div>
       )}
 
       <div className="input-group">
-        <label className="input-label" htmlFor="forgot-email">Email Address</label>
+        <label className="input-label" htmlFor="forgot-email">Email address</label>
         <input
           id="forgot-email"
           type="email"
@@ -89,7 +83,6 @@ export const ForgotPasswordForm = ({ onBack }) => {
           }}
           className={`input-field ${emailError ? 'error' : ''}`}
           disabled={loading}
-          autoFocus
         />
         {emailError && <span className="error-text">{emailError}</span>}
       </div>
@@ -97,11 +90,10 @@ export const ForgotPasswordForm = ({ onBack }) => {
       <button
         type="submit"
         className="btn btn-primary"
-        style={{ width: '100%', marginTop: '12px' }}
         disabled={loading}
       >
         {loading ? (
-          <><Loader2 size={16} style={{ animation: 'spin 1s linear infinite' }} /><span>Sending...</span></>
+          <><Loader2 size={16} className="spin-icon" /><span>Sending...</span></>
         ) : (
           <><Mail size={16} /><span>Send Reset Link</span></>
         )}
@@ -110,13 +102,9 @@ export const ForgotPasswordForm = ({ onBack }) => {
       <button
         type="button"
         onClick={onBack}
-        style={{
-          background: 'none', border: 'none', color: 'var(--text-dim)',
-          fontSize: '0.82rem', cursor: 'pointer', marginTop: '14px',
-          display: 'flex', alignItems: 'center', gap: '4px', padding: 0,
-        }}
+        className="text-link back-link"
       >
-        <ArrowLeft size={13} /> Back to Sign In
+        <ArrowLeft size={13} /> Back to sign in
       </button>
     </form>
   );

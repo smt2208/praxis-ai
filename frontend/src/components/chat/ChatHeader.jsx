@@ -1,5 +1,4 @@
-import React from 'react';
-import { MessageSquare, PanelLeft, Paperclip } from 'lucide-react';
+import { PanelLeft, Paperclip } from 'lucide-react';
 
 export const ChatHeader = ({
   activeTitle,
@@ -13,23 +12,28 @@ export const ChatHeader = ({
     <div className="chat-header">
       <div className="chat-header-title-group">
         <button
-          className="sidebar-toggle-btn"
+          className="icon-btn sidebar-toggle-btn"
+          aria-expanded={sidebarOpen}
+          aria-controls="chat-sidebar"
           onClick={onToggleSidebar}
+          aria-label={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
           title={sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
         >
           <PanelLeft size={19} />
         </button>
-        <MessageSquare size={18} className="chat-header-icon" />
         <span className="chat-header-title">{activeTitle || 'New Conversation'}</span>
       </div>
 
       <button
-        className={`attach-panel-toggle-btn${attachmentsPanelOpen ? ' active' : ''}`}
+        aria-controls="attachments-panel"
+        aria-expanded={attachmentsPanelOpen}
+        className={`btn attach-panel-toggle-btn${attachmentsPanelOpen ? ' active' : ''}`}
         onClick={onToggleAttachmentsPanel}
         title={attachmentsPanelOpen ? 'Hide attachments' : 'Show attachments'}
         aria-label="Toggle attachments panel"
       >
-        <Paperclip size={18} />
+        <Paperclip size={17} />
+        <span className="attachments-label">Attachments</span>
         {hasAttachments && <span className="attach-badge" aria-hidden="true" />}
       </button>
     </div>

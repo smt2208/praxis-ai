@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <title>Praxis</title>
+  <defs>
+    <linearGradient id="page" x1="10" y1="4" x2="49" y2="36" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4431C2" />
+      <stop offset=".52" stop-color="#5646DE" />
+      <stop offset="1" stop-color="#796DFF" />
+    </linearGradient>
+    <linearGradient id="fold" x1="8" y1="29" x2="20" y2="57" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#B29AFF" />
+      <stop offset="1" stop-color="#9F85F5" />
+    </linearGradient>
+  </defs>
+  <path fill="url(#page)" d="M8 1h29a19.5 19.5 0 0 1 0 39H24v11.5L8 63Z" />
+  <path fill="url(#fold)" d="M8 28.5C8 34.5 24 36.5 24 41v10.5L8 63Z" />
+  <path fill="#fff" d="m33 8.5 2.2 7.5q.4 1.4 1.8 1.8l7.5 2.2-7.5 2.2q-1.4.4-1.8 1.8L33 31.5 30.8 24q-.4-1.4-1.8-1.8L21.5 20l7.5-2.2q1.4-.4 1.8-1.8Z" />
+</svg>

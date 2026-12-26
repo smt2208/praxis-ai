@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Check, Shield } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { Shield } from 'lucide-react';
 
 export const ProfileSettingsTab = ({ user, onUpdateProfile }) => {
   const [profileForm, setProfileForm] = useState({
@@ -11,8 +11,6 @@ export const ProfileSettingsTab = ({ user, onUpdateProfile }) => {
     country: user?.country || '',
   });
   const [savingProfile, setSavingProfile] = useState(false);
-  const [profileSuccess, setProfileSuccess] = useState(false);
-  const successTimerRef = useRef(null);
 
   useEffect(() => {
     if (user) {
@@ -27,14 +25,6 @@ export const ProfileSettingsTab = ({ user, onUpdateProfile }) => {
     }
   }, [user]);
 
-  useEffect(() => {
-    return () => {
-      if (successTimerRef.current) {
-        clearTimeout(successTimerRef.current);
-      }
-    };
-  }, []);
-
   const handleChange = (e) => {
     const { name, value } = e.target;
     setProfileForm((prev) => ({ ...prev, [name]: value }));
@@ -43,7 +33,6 @@ export const ProfileSettingsTab = ({ user, onUpdateProfile }) => {
   const handleSaveProfile = async (e) => {
     e.preventDefault();
     setSavingProfile(true);
-    setProfileSuccess(false);
 
     const payload = {
       full_name: profileForm.fullName.trim(),
@@ -54,29 +43,20 @@ export const ProfileSettingsTab = ({ user, onUpdateProfile }) => {
       country: profileForm.country.trim(),
     };
 
-    const res = await onUpdateProfile(payload);
+    await onUpdateProfile(payload);
     setSavingProfile(false);
-
-    if (res.success) {
-      setProfileSuccess(true);
-      if (successTimerRef.current) clearTimeout(successTimerRef.current);
-      successTimerRef.current = setTimeout(() => {
-        successTimerRef.current = null;
-        setProfileSuccess(false);
-      }, 3500);
-    }
   };
 
   return (
     <div>
       <div className="settings-section-intro">
-        <h3 className="settings-section-title">Personal Information</h3>
+        <h3>Personal Information</h3>
         <p className="settings-section-subtitle">
-          Add your profile details to help Praxis tailor responses and context specifically to you.
+          Praxis uses these details to personalise your answers.
         </p>
       </div>
 
-      <form onSubmit={handleSaveProfile} className="settings-form">
+      <form onSubmit={handleSaveProfile}>
         <div className="settings-form-row">
           <div className="input-group settings-col-2">
             <label className="input-label" htmlFor="settings-name">
@@ -193,17 +173,9 @@ export const ProfileSettingsTab = ({ user, onUpdateProfile }) => {
           <button
             type="submit"
             disabled={savingProfile}
-            className={`settings-save-btn${profileSuccess ? ' saved' : ''}`}
+            className="btn btn-primary"
           >
-            {profileSuccess ? (
-              <>
-                <Check size={16} /> Saved
-              </>
-            ) : savingProfile ? (
-              'Saving...'
-            ) : (
-              'Save Profile'
-            )}
+            {savingProfile ? 'Saving…' : 'Save changes'}
           </button>
         </div>
       </form>
